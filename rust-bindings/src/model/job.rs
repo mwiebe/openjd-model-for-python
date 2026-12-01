@@ -459,6 +459,7 @@ impl PyEnvironmentScript {
         }
     }
 
+    /// The environment's ``let`` bindings, as written in the template.
     #[getter]
     fn let_bindings(&self) -> Option<Vec<String>> {
         self.inner.let_bindings.clone()
@@ -533,7 +534,7 @@ impl PyEnvironmentActions {
         self.on_exit()
     }
 
-    /// WRAP_ACTIONS: runs in place of the `onEnter` of every inner
+    /// WRAP_ACTIONS: runs in place of the ``onEnter`` of every inner
     /// environment while this environment is active.
     #[getter]
     fn on_wrap_env_enter(&self) -> Option<PyAction> {
@@ -543,14 +544,14 @@ impl PyEnvironmentActions {
             .map(|a| PyAction { inner: a.clone() })
     }
 
-    /// Alias of `on_wrap_env_enter`.
+    /// Alias of ``on_wrap_env_enter``.
     #[getter]
     #[pyo3(name = "onWrapEnvEnter")]
     fn on_wrap_env_enter_camel(&self) -> Option<PyAction> {
         self.on_wrap_env_enter()
     }
 
-    /// WRAP_ACTIONS: runs in place of every task's `onRun` while this
+    /// WRAP_ACTIONS: runs in place of every task's ``onRun`` while this
     /// environment is active.
     #[getter]
     fn on_wrap_task_run(&self) -> Option<PyAction> {
@@ -560,14 +561,14 @@ impl PyEnvironmentActions {
             .map(|a| PyAction { inner: a.clone() })
     }
 
-    /// Alias of `on_wrap_task_run`.
+    /// Alias of ``on_wrap_task_run``.
     #[getter]
     #[pyo3(name = "onWrapTaskRun")]
     fn on_wrap_task_run_camel(&self) -> Option<PyAction> {
         self.on_wrap_task_run()
     }
 
-    /// WRAP_ACTIONS: runs in place of the `onExit` of every inner
+    /// WRAP_ACTIONS: runs in place of the ``onExit`` of every inner
     /// environment while this environment is active.
     #[getter]
     fn on_wrap_env_exit(&self) -> Option<PyAction> {
@@ -577,7 +578,7 @@ impl PyEnvironmentActions {
             .map(|a| PyAction { inner: a.clone() })
     }
 
-    /// Alias of `on_wrap_env_exit`.
+    /// Alias of ``on_wrap_env_exit``.
     #[getter]
     #[pyo3(name = "onWrapEnvExit")]
     fn on_wrap_env_exit_camel(&self) -> Option<PyAction> {

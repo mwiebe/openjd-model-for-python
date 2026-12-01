@@ -113,7 +113,9 @@ class TestWrapHooksOnCreatedJob:
         actions = _job_env_actions(_wrap_env("W", with_enter_exit=True))
         assert _args(actions.on_enter) == ["entered"]
         assert _args(actions.on_exit) == ["exited"]
+        assert _args(actions.onWrapEnvEnter) == ["enter {{WrappedEnv.Name}}"]
         assert _args(actions.onWrapTaskRun) == ["task {{WrappedStep.Name}}"]
+        assert _args(actions.onWrapEnvExit) == ["exit {{WrappedEnv.Name}}"]
 
     def test_wrap_hooks_are_none_on_an_environment_without_them(self) -> None:
         actions = _job_env_actions({"name": "E", "script": {"actions": {"onEnter": _cmd("hi")}}})
@@ -149,20 +151,22 @@ class TestWrapHooksOnCreatedJob:
                 }
             },
         }
-        action = _job_env_actions(env).on_wrap_task_run
-        assert action is not None
-        assert isinstance(action.command, FormatString)
-        assert str(action.command) == "{{WrappedAction.Command}}"
-        assert action.args is not None
-        assert [str(a) for a in action.args] == ["{{WrappedAction.Args}}"]
-        assert action.timeout is not None
-        assert str(action.timeout) == "{{WrappedAction.Timeout}}"
-        assert action.cancelation is not None
-        assert str(action.cancelation.mode) == "{{WrappedAction.Cancelation.Mode}}"
-        assert (
-            str(action.cancelation.notify_period_in_seconds)
-            == "{{WrappedAction.Cancelation.NotifyPeriodInSeconds}}"
-        )
+        actions = _job_env_actions(env)
+        for name in ["on_wrap_env_enter", "on_wrap_task_run", "on_wrap_env_exit"]:
+            action = getattr(actions, name)
+            assert action is not None, name
+            assert isinstance(action.command, FormatString)
+            assert str(action.command) == "{{WrappedAction.Command}}"
+            assert action.args is not None
+            assert [str(a) for a in action.args] == ["{{WrappedAction.Args}}"]
+            assert action.timeout is not None
+            assert str(action.timeout) == "{{WrappedAction.Timeout}}"
+            assert action.cancelation is not None
+            assert str(action.cancelation.mode) == "{{WrappedAction.Cancelation.Mode}}"
+            assert (
+                str(action.cancelation.notify_period_in_seconds)
+                == "{{WrappedAction.Cancelation.NotifyPeriodInSeconds}}"
+            )
 
 
 class TestWrapHooksOnCreatedEnvironment:
@@ -192,3 +196,21 @@ class TestWrapHooksOnCreatedEnvironment:
         assert _args(actions.on_exit) == ["bye"]
         for name in _WRAP_NAMES:
             assert getattr(actions, name) is None, name
+
+    def test_let_bindings_in_both_spellings(self) -> None:
+        template = {
+            "specificationVersion": "environment-2023-09",
+            "extensions": ["EXPR"],
+            "environment": {
+                "name": "E",
+                "script": {
+                    "let": ["x = 1"],
+                    "actions": {"onEnter": {"command": "echo", "args": ["{{x}}"]}},
+                },
+            },
+        }
+        decoded = decode_environment_template(template=template, supported_extensions=["EXPR"])
+        script = create_environment(decoded).script
+        assert script is not None
+        assert script.let == ["x = 1"]
+        assert script.let_bindings == ["x = 1"]

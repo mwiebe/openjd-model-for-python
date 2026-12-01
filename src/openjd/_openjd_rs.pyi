@@ -530,40 +530,40 @@ class EnvironmentActions:
     @property
     def on_wrap_env_enter(self) -> typing.Optional[Action]:
         r"""
-        WRAP_ACTIONS: runs in place of the `onEnter` of every inner
+        WRAP_ACTIONS: runs in place of the ``onEnter`` of every inner
         environment while this environment is active.
         """
 
     @property
     def onWrapEnvEnter(self) -> typing.Optional[Action]:
         r"""
-        Alias of `on_wrap_env_enter`.
+        Alias of ``on_wrap_env_enter``.
         """
 
     @property
     def on_wrap_task_run(self) -> typing.Optional[Action]:
         r"""
-        WRAP_ACTIONS: runs in place of every task's `onRun` while this
+        WRAP_ACTIONS: runs in place of every task's ``onRun`` while this
         environment is active.
         """
 
     @property
     def onWrapTaskRun(self) -> typing.Optional[Action]:
         r"""
-        Alias of `on_wrap_task_run`.
+        Alias of ``on_wrap_task_run``.
         """
 
     @property
     def on_wrap_env_exit(self) -> typing.Optional[Action]:
         r"""
-        WRAP_ACTIONS: runs in place of the `onExit` of every inner
+        WRAP_ACTIONS: runs in place of the ``onExit`` of every inner
         environment while this environment is active.
         """
 
     @property
     def onWrapEnvExit(self) -> typing.Optional[Action]:
         r"""
-        Alias of `on_wrap_env_exit`.
+        Alias of ``on_wrap_env_exit``.
         """
 
 @typing.final
@@ -571,7 +571,11 @@ class EnvironmentScript:
     @property
     def actions(self) -> EnvironmentActions: ...
     @property
-    def let_bindings(self) -> typing.Optional[builtins.list[builtins.str]]: ...
+    def let_bindings(self) -> typing.Optional[builtins.list[builtins.str]]:
+        r"""
+        The environment's ``let`` bindings, as written in the template.
+        """
+
     @property
     def let(self) -> typing.Optional[builtins.list[builtins.str]]:
         r"""
