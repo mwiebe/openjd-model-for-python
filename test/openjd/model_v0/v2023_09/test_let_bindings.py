@@ -229,38 +229,130 @@ class TestHostContextScope:
     @pytest.mark.parametrize(
         "expr,message",
         [
-            pytest.param('bool(path("/tmp"))', "Cannot convert path to bool", id="bool of a path"),
+            pytest.param(
+                'bool(path("/tmp"))',
+                "Failed to parse interpolation expression at [0, 26]. Cannot convert path to bool\n"
+                '  bool(path("/tmp"))\n'
+                "  ^~~~~~~~~~~~~~~~~~",
+                id="bool of a path",
+            ),
             pytest.param(
                 'path("/a/b").relative_to(path("/x/y"))',
-                "relative_to failed: '/a/b' is not relative to '/x/y'",
+                "Failed to parse interpolation expression at [0, 46]. "
+                "relative_to failed: '/a/b' is not relative to '/x/y'\n"
+                '  path("/a/b").relative_to(path("/x/y"))\n'
+                "  ~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~",
                 id="relative_to",
             ),
             pytest.param(
                 'path("/out/file_%099d.exr").with_number(1)',
-                "with_number: padding width 99 exceeds maximum of 32",
+                "Failed to parse interpolation expression at [0, 50]. "
+                "with_number: padding width 99 exceeds maximum of 32\n"
+                '  path("/out/file_%099d.exr").with_number(1)\n'
+                "  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~",
                 id="with_number padding",
+            ),
+            pytest.param(
+                'Param.N + string(bool(path("/tmp")))',
+                "Cannot convert path to bool\n"
+                '  Param.N + string(bool(path("/tmp")))\n'
+                "                   ^~~~~~~~~~~~~~~~~~",
+                id="with a typed parameter",
             ),
         ],
     )
     def test_literal_path_in_job_name_is_evaluated(self, expr, message):
-        template = _job([{"name": "S", "script": _onrun("hi")}]) | {"name": "{{ " + expr + " }}"}
-        with pytest.raises(DecodeValidationError, match=message):
+        template = _job(
+            [{"name": "S", "script": _onrun("hi")}],
+            params=[{"name": "N", "type": "STRING", "default": "a"}],
+        ) | {"name": "{{ " + expr + " }}"}
+        with pytest.raises(DecodeValidationError) as exc_info:
             _decode(template)
+        assert str(exc_info.value) == (f"1 validation errors for JobTemplate\nname:\n\t{message}")
+
+    def test_a_host_context_function_in_job_name_is_reported_once(self):
+        template = _job([{"name": "S", "script": _onrun("hi")}]) | {
+            "name": "{{ apply_path_mapping('/x') }}"
+        }
+        with pytest.raises(DecodeValidationError) as exc_info:
+            _decode(template)
+        assert str(exc_info.value) == (
+            "1 validation errors for JobTemplate\nname:\n\tThe function 'apply_path_mapping' "
+            "is only available at runtime (host context), not at submission time."
+        )
 
     @pytest.mark.parametrize(
-        "expr",
+        "steps,environments",
         [
-            pytest.param('bool(path("/tmp"))', id="bool of a path"),
-            pytest.param('"ok" if path("C:\\\\a").is_absolute() else fail("rel")', id="windows"),
+            pytest.param(
+                [{"name": "S", "script": _onrun('{{ bool(path("/tmp")) }}')}], None, id="task arg"
+            ),
+            pytest.param(
+                [
+                    {
+                        "name": "S",
+                        "script": _onrun(
+                            '{{ "ok" if path("C:\\\\a").is_absolute() else fail("rel") }}'
+                        ),
+                    }
+                ],
+                None,
+                id="windows path in a task arg",
+            ),
+            pytest.param(
+                [
+                    {
+                        "name": "S",
+                        "script": {"let": ['x = bool(path("/tmp"))'], **_onrun("{{x}}")},
+                    }
+                ],
+                None,
+                id="script let",
+            ),
+            pytest.param(
+                [{"name": "S", "script": _onrun("hi")}],
+                [
+                    {
+                        "name": "E",
+                        "script": {
+                            "let": ['x = bool(path("/tmp"))'],
+                            "actions": {"onEnter": {"command": "echo", "args": ["{{x}}"]}},
+                        },
+                    }
+                ],
+                id="environment script let",
+            ),
         ],
     )
-    def test_literal_path_in_task_arg_is_checked_at_run_time(self, expr):
-        _decode(_job([{"name": "S", "script": _onrun("{{ " + expr + " }}")}]))
+    def test_literal_path_in_a_host_scope_field_is_checked_at_run_time(self, steps, environments):
+        template = _job(steps)
+        if environments is not None:
+            template["jobEnvironments"] = environments
+        _decode(template)
 
     def test_literal_path_in_a_template_scope_let_is_evaluated(self):
         template = _job([{"name": "S", "let": ['x = bool(path("/tmp"))'], "script": _onrun("hi")}])
-        with pytest.raises(DecodeValidationError, match="Cannot convert path to bool"):
+        with pytest.raises(DecodeValidationError) as exc_info:
             _decode(template)
+        assert str(exc_info.value) == (
+            "1 validation errors for JobTemplate\nsteps[0] -> let[0]:\n"
+            "\tFailed to parse interpolation expression at [0, 24]. Cannot convert path to bool\n"
+            '  bool(path("/tmp"))\n'
+            "  ^~~~~~~~~~~~~~~~~~"
+        )
+
+    def test_a_host_context_function_in_a_template_scope_let_is_reported(self):
+        """openjd-rs refuses it too ("Unknown function")."""
+        template = _job(
+            [{"name": "S", "let": ["x = apply_path_mapping('/x')"], "script": _onrun("hi")}]
+        )
+        with pytest.raises(DecodeValidationError) as exc_info:
+            _decode(template)
+        assert str(exc_info.value) == (
+            "1 validation errors for JobTemplate\nsteps[0] -> let[0]:\n"
+            "\tThe function 'apply_path_mapping' is only available at runtime (host context), "
+            "not at submission time."
+        )
 
 
 class TestSymbolTyping:

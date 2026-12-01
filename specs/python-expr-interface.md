@@ -453,6 +453,13 @@ evaluate_expression("apply_path_mapping('/p')", profile=profile)
 # returns ExprValue.unresolved("path")
 ```
 
+The worker's path format isn't known then either, so under
+`HostContext.unresolved()` every `path` overload and
+`with_number(string, int)` return an unresolved value too:
+`evaluate_expression('path("/tmp")', profile=profile)` is
+`ExprValue.unresolved(ExprType("path"))`. With `HostContext.none()` a literal
+path is a POSIX path and is evaluated (openjd-rs#611).
+
 **Equality and hashability.** Both `HostContext` and `ExprProfile`
 implement `__eq__` and `__hash__`.
 
@@ -1005,6 +1012,14 @@ is `4`. It rounds the exact value of `x`, as CPython does, so
 rounds with exact integer arithmetic. An `int` result outside the 64-bit
 signed range raises `ExpressionError` for integer overflow (openjd-expr
 0.17.0, openjd-rs#567).
+
+A string literal can't hold a surrogate code point: `'\ud800'` raises
+`ExpressionError` (`Syntax error: \ud800 is a surrogate code point, which a
+string can't hold`). A `re_sub` replacement can't hold a control character
+other than tab, newline and carriage return, whether or not the pattern
+matches: `re_sub('a', 'a', '\x01')` raises `ExpressionError` (`Control
+characters in replacement strings are not supported (U+0001)`)
+(openjd-rs#570). `path([])` is `path('.')` (openjd-rs#576).
 
 
 | Exception | Base |

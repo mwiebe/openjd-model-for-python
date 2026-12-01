@@ -181,6 +181,16 @@ name. `J{{ (Param.P) }}` raises `ModelValidationError` with `complex
 expressions require the EXPR extension.` at the field's path, where v0
 raises `DecodeValidationError` (a parse error on the `(`).
 
+An action `command` has no length cap of its own, as in v0
+(openjd-rs#561). A host-scope field (action `command` and `args`,
+environment `variables`, embedded-file `data`, a script's `let`) reads a
+literal path in the worker's path format, which isn't known at decode, so
+`{{ "ok" if path("C:\\a").is_absolute() else fail("relative") }}` there is
+checked only at run time. A TEMPLATE-scope field, such as the job name or a
+step's `let`, reads a literal path as POSIX and evaluates it at decode, so
+`{{ bool(path("/tmp")) }}` as a job name fails (openjd-rs#611). The v0
+reference applies the same rule.
+
 #### `decode_job_template_str`
 
 Decode directly from a YAML or JSON string — no intermediate dict.
@@ -307,7 +317,8 @@ value is joined to `current_working_dir`. Joined values are lexically
 normalized as `posixpath.normpath` or `ntpath.normpath` normalizes them,
 so with a relative `current_working_dir` a `..` with nothing before it to
 cancel is kept (`../x` stays `../x`) and an empty result is `.`; an
-absolute submitted value is returned as written. A default's
+absolute submitted value is returned as written. `minLength` and
+`maxLength` count characters, not UTF-8 bytes, as v0 does (openjd-rs#615). A default's
 constraints are checked against the joined value. URI values are refused. Violations raise `DecodeValidationError` (openjd-rs#421).
 
 A FLOAT given as a number, as a default, a `LIST[FLOAT]` item or a
@@ -1320,7 +1331,8 @@ adaptive chunking.` where a real overrun says `index out of range`.
 
 A space can have at most one `CHUNK[INT]` parameter. A template with two
 fails to decode, so `create_job` never produces such a space. For a space
-built directly with two, the constructor raises `DecodeValidationError`
+built directly with two, `StepParameterSpaceIterator(space=...)` raises
+`DecodeValidationError`
 (`Task parameters 'A' and 'B' are both CHUNK[INT]: only one CHUNK[INT]
 parameter is allowed per step.`).
 

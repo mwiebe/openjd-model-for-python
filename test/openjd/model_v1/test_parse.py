@@ -1802,3 +1802,35 @@ class TestBareReferencesWithoutExpr:
             parameterDefinitions=[{"name": "P", "type": "STRING", "default": "x"}],
         )
         assert isinstance(decode_job_template(template=template), JobTemplate)
+
+
+class TestDecodeMatchesTheReference:
+    """Templates the v0 reference accepts that openjd-model 0.17.0 now accepts
+    too."""
+
+    def test_a_long_command_decodes(self) -> None:
+        """A ``command`` has no length cap of its own (openjd-rs#561)."""
+        import openjd.model as v0
+
+        template = _job_template(
+            steps=[{"name": "S", "script": {"actions": {"onRun": {"command": "x" * 2000}}}}]
+        )
+        assert isinstance(decode_job_template(template=template), JobTemplate)
+        v0.decode_job_template(template=template)
+
+    def test_a_windows_literal_path_in_a_host_scope_field_decodes(self) -> None:
+        """A host-scope field reads a literal path in the worker's format, which
+        is not known when the template is checked, so the expression is checked
+        only at run time (openjd-rs#611)."""
+        import openjd.model as v0
+
+        template = _job_template(
+            extensions=["EXPR"],
+            steps=_step_action(
+                args=['{{ "ok" if path("C:\\\\a").is_absolute() else fail("relative") }}']
+            ),
+        )
+        assert isinstance(
+            decode_job_template(template=template, supported_extensions=["EXPR"]), JobTemplate
+        )
+        v0.decode_job_template(template=template, supported_extensions=["EXPR"])

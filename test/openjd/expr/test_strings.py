@@ -1381,3 +1381,42 @@ class TestNumericStringCoercion:
         from openjd.expr import ExprType
 
         assert evaluate_expression(expr, target_type=ExprType(target)).item() == expected
+
+
+class TestStringLiteralAndReplacementControlCharacters:
+    """A string literal can't hold a surrogate code point, and a ``re_sub``
+    replacement can't hold a control character other than tab, newline and
+    carriage return (openjd-rs#570)."""
+
+    @pytest.mark.parametrize("escape", ["\\ud800", "\\U0000dfff"])
+    def test_a_surrogate_escape_is_a_syntax_error(self, escape: str) -> None:
+        expr = f"'{escape}'"
+        with pytest.raises(ExpressionError) as exc_info:
+            evaluate_expression(expr)
+        assert str(exc_info.value) == (
+            f"Syntax error: {escape} is a surrogate code point, which a string can't hold\n"
+            f"  {expr}\n"
+            f"   {'^' + '~' * (len(escape) - 1)}"
+        )
+
+    @pytest.mark.parametrize(
+        "expr,code_point",
+        [
+            pytest.param("re_sub('a', 'a', '\\x01')", "U+0001", id="matched"),
+            pytest.param("re_sub('a', 'b', '\\x01')", "U+0001", id="no match"),
+            pytest.param("re_sub('a', 'a', '\\x85')", "U+0085", id="C1 next line"),
+        ],
+    )
+    def test_a_control_character_in_a_replacement_is_refused(
+        self, expr: str, code_point: str
+    ) -> None:
+        with pytest.raises(ExpressionError) as exc_info:
+            evaluate_expression(expr)
+        assert str(exc_info.value) == (
+            f"Control characters in replacement strings are not supported ({code_point})\n"
+            f"  {expr}\n"
+            f"  {'^' + '~' * (len(expr) - 1)}"
+        )
+
+    def test_tab_newline_and_carriage_return_are_allowed(self) -> None:
+        assert evaluate_expression("re_sub('a', 'a', 'x\\ty\\nz\\r')").item() == "x\ty\nz\r"

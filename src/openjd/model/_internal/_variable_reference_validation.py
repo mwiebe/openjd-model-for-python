@@ -504,6 +504,14 @@ def _validate_model_template_variable_references(
 # submission/template-resolution (TEMPLATE) time.
 _HOST_CONTEXT_FUNCTIONS = {"apply_path_mapping"}
 
+
+def _host_context_function_error(host_fns: set) -> ValueError:
+    return ValueError(
+        f"The function {sorted(host_fns)[0]!r} is only available "
+        "at runtime (host context), not at submission time."
+    )
+
+
 # EXPR types of the runtime-injected built-in symbols, mirroring the typed
 # symtabs openjd-rs validates against (format_strings.rs
 # build_task_scope_symtab and add_wrapped_*_scope): without these,
@@ -581,12 +589,7 @@ def _check_format_string(
                     InitErrorDetails(
                         type="value_error",
                         loc=loc,
-                        ctx={
-                            "error": ValueError(
-                                f"The function {sorted(host_fns)[0]!r} is only available "
-                                "at runtime (host context), not at submission time."
-                            )
-                        },
+                        ctx={"error": _host_context_function_error(host_fns)},
                         input=value,
                     )
                 )
@@ -707,17 +710,32 @@ def _validate_let_bindings(
             )
             accumulated.add(name)
             continue
+        # As for a format string: a TEMPLATE-scope binding is checked without
+        # host context, and a host-context function in one is reported once.
+        host_fns = (
+            node.called_functions & _HOST_CONTEXT_FUNCTIONS
+            if current_scope == ResolutionScope.TEMPLATE
+            else set()
+        )
         try:
             node.validate_symbol_refs(
                 symbols=accumulated,
                 symbol_types=accumulated_types or None,
-                template_scope=current_scope == ResolutionScope.TEMPLATE
-                and not (node.called_functions & _HOST_CONTEXT_FUNCTIONS),
+                template_scope=current_scope == ResolutionScope.TEMPLATE and not host_fns,
             )
         except ValueError as exc:
             errors.append(
                 InitErrorDetails(
                     type="value_error", loc=binding_loc, ctx={"error": exc}, input=binding
+                )
+            )
+        if host_fns:
+            errors.append(
+                InitErrorDetails(
+                    type="value_error",
+                    loc=binding_loc,
+                    ctx={"error": _host_context_function_error(host_fns)},
+                    input=binding,
                 )
             )
         accumulated.add(name)

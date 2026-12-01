@@ -6,6 +6,7 @@ import sys
 import pytest
 from pathlib import PurePath, PurePosixPath
 from openjd.expr import evaluate_expression, ExprValue, ExpressionError, SymbolTable
+from openjd.expr import ExprProfile, HostContext
 from openjd.expr import PathFormat
 
 HOST_PATH_FORMAT = PathFormat.WINDOWS if sys.platform == "win32" else PathFormat.POSIX
@@ -597,3 +598,34 @@ class TestPathFormatHashability:
         assert d[PathFormat.POSIX] == "p"
         assert d[PathFormat.WINDOWS] == "w"
         assert d[PathFormat.URI] == "u"
+
+
+class TestPathFromNoParts:
+    def test_an_empty_list_of_parts_is_the_current_directory(self) -> None:
+        """``path([])`` is ``path('.')`` (openjd-rs#576)."""
+        result = evaluate_expression("path([])")
+        assert result.item() == "."
+        assert str(result.type) == "path"
+
+
+class TestLiteralPathsWithoutAHost:
+    """``HostContext.unresolved()`` stands in for a worker whose path format
+    isn't known yet, so a function that reads a literal string as a path
+    returns an unresolved value there (openjd-rs#611). Without host context the
+    literal is a POSIX path and is evaluated."""
+
+    @pytest.mark.parametrize(
+        "expr,type_name",
+        [
+            pytest.param('path("/tmp")', "path", id="path"),
+            pytest.param('path(["a", "b"])', "path", id="path of parts"),
+            pytest.param('with_number("f_#.exr", 3)', "string", id="with_number of a string"),
+        ],
+    )
+    def test_unresolved_host_context(self, expr: str, type_name: str) -> None:
+        profile = ExprProfile().with_host_context(HostContext.unresolved())
+        result = evaluate_expression(expr, profile=profile)
+        assert repr(result) == f'ExprValue.unresolved(ExprType("{type_name}"))'
+
+    def test_no_host_context_evaluates_the_literal(self) -> None:
+        assert evaluate_expression('path("/tmp")').item() == "/tmp"

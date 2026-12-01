@@ -754,10 +754,10 @@ impl PySession {
 
         // Clone the inner ``SerializedSymbolTable`` (a thin
         // ``serde_json::Value`` wrapper) so the background thread
-        // owns it. ``None`` means the runner sees an empty step-scope
-        // symtab — ``Param.*``, ``RawParam.*``, and step-level let
-        // bindings won't be visible during script-level let-binding
-        // evaluation or expression interpolation.
+        // owns it. With ``None`` the environment resolves against its
+        // own ``resolved_symtab`` (set by ``create_job``), and with
+        // neither the session builds the table from its job parameter
+        // values.
         let resolved = resolved_symtab.map(|st| st.inner.clone());
 
         self.dispatch(py, &[SessionState::Ready], move |rt, session| {

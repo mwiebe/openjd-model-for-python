@@ -259,9 +259,18 @@ its subprocess starts, for example because a parameter value can't be
 coerced, the action is `FAILED` with the error's message, as in the
 pure-Python reference (openjd-rs#532). An environment whose enter fails
 this way still counts as entered, and one whose exit fails this way
-counts as exited. When `exit_environment` can't build its symbol table
+counts as exited. `enter_environment` without a `resolved_symtab` resolves the
+environment against its own table, which `create_job` sets, so a Job
+Environment's `variables`, `onEnter` and `onExit` can use `Job.Name`;
+with neither, the session builds the table from its job parameter
+values. `exit_environment` without a `resolved_symtab` runs `onExit`
+with the table the environment was entered with (openjd-rs#632).
+When `exit_environment` can't build its symbol table
 from `resolved_symtab`, it runs `onExit` with the table the environment
-was entered with (openjd-rs#536). White space around a number in an INT
+was entered with (openjd-rs#536). Creating a cross-user `Session` raises
+`SessionError` when the session user's group can't be resolved or set
+on a session directory; the directory's mode is never widened instead
+(openjd-rs#603). White space around a number in an INT
 or FLOAT job or task parameter value is ignored, so `" 7 "` is `7` and
 `" 1.50 "` is `1.50` (openjd-rs#530). On Windows, `cleanup` retries
 removing a session directory that is still in use, for up to about 31 s,

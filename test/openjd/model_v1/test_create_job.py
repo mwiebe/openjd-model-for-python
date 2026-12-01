@@ -2825,6 +2825,31 @@ class TestSubmittedPathNormalization:
         )
         assert posixpath.normpath(out0["P"].value) == expected
 
+    @pytest.mark.parametrize(
+        "definition,value,error",
+        [
+            pytest.param({"maxLength": 3}, "ééé", None, id="3 characters at maxLength 3"),
+            pytest.param(
+                {"minLength": 3},
+                "éé",
+                "Parameter 'P': value length 2 is less than minimum 3",
+                id="2 characters below minLength 3",
+            ),
+        ],
+    )
+    def test_string_length_counts_characters(
+        self, definition: dict, value: str, error: Optional[str]
+    ) -> None:
+        """minLength and maxLength count characters, not UTF-8 bytes, as v0
+        does (openjd-rs#615)."""
+        definitions = [{"name": "P", "type": "STRING", **definition}]
+        if error is None:
+            assert _preprocess_posix(definitions, {"P": value})["P"].value == value
+        else:
+            with pytest.raises(DecodeValidationError) as excinfo:
+                _preprocess_posix(definitions, {"P": value})
+            assert str(excinfo.value) == error
+
     def test_a_submitted_uri_element_is_rejected(self) -> None:
         with pytest.raises(DecodeValidationError) as excinfo:
             _preprocess_posix(
