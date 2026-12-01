@@ -14,6 +14,9 @@ from ._param_space_dim_validation import (
 )
 from ._variable_reference_validation import prevalidate_model_template_variable_references
 from ._validator_functions import (
+    int_string_parts,
+    parse_int_string,
+    read_resolved_int_string,
     validate_int_fmtstring_field,
     validate_list_field,
     validate_float_fmtstring_field,
@@ -21,6 +24,9 @@ from ._validator_functions import (
 
 __all__ = (
     "instantiate_model",
+    "int_string_parts",
+    "parse_int_string",
+    "read_resolved_int_string",
     "prevalidate_model_template_variable_references",
     "validate_step_parameter_space_chunk_constraint",
     "validate_step_parameter_space_dimensions",

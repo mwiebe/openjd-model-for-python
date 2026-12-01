@@ -12,6 +12,7 @@ from typing import Any, ClassVar, Literal, Optional, Type, Union, cast, Iterable
 from typing_extensions import Annotated, Self
 
 from pydantic import (
+    BeforeValidator,
     field_validator,
     model_validator,
     ConfigDict,
@@ -26,7 +27,7 @@ from pydantic import (
     ValidationError,
     ValidationInfo,
 )
-from pydantic_core import InitErrorDetails
+from pydantic_core import InitErrorDetails, PydanticKnownError
 from pydantic.fields import ModelPrivateAttr
 
 from .._format_strings import FormatString
@@ -44,6 +45,9 @@ from .._internal import (
     validate_int_fmtstring_field,
     validate_float_fmtstring_field,
     validate_list_field,
+    int_string_parts,
+    parse_int_string,
+    read_resolved_int_string,
 )
 from .._internal._variable_reference_validation import (
     prevalidate_model_template_variable_references,
@@ -289,16 +293,6 @@ class CancelationMode(str, Enum):
 NotifyPeriodType = Annotated[int, Field(ge=1, le=600)]
 
 
-# The characters Template Schemas §7.5 counts as white space around a numeric
-# string: those with the Unicode White_Space property. ``str.strip()`` with no
-# argument would also strip U+001C to U+001F, which are not white space here.
-_NUMERIC_STRING_WHITE_SPACE = (
-    "\t\n\x0b\x0c\r \x85\xa0\u1680"
-    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
-    "\u2028\u2029\u202f\u205f\u3000"
-)
-_INT_STRING_RE = re.compile(r"([+-]?)([0-9]+)")
-
 _TIMEOUT_MAX = 2**63 - 1
 """The largest action ``timeout``, 9223372036854775807 (2^63-1): the largest
 Expression Language ``int``, which ``WrappedAction.Timeout`` holds."""
@@ -313,20 +307,15 @@ _LONG_INT = 10 ** (_LONG_INT_STRING_DIGITS - 1)
 
 
 def _parse_int_string(value: str) -> Optional[int]:
-    """The integer an ``<intstring>`` denotes (Template Schemas §7.5): an
-    optional sign and base-10 ASCII digits, with white space around them
-    ignored. None when ``value`` is not one.
-
-    Python's ``int()`` is not used on the raw string because it also reads
-    digit separators (``"3_0"``) and non-ASCII digits. A number with
+    """The integer an ``<intstring>`` denotes (Template Schemas §7.5), read
+    by ``int_string_parts``. None when ``value`` is not one. A number with
     ``_LONG_INT_STRING_DIGITS`` or more significant digits is returned as
     ±``_LONG_INT`` without being converted, because CPython refuses to convert
     more than 4300 digits."""
-    match = _INT_STRING_RE.fullmatch(value.strip(_NUMERIC_STRING_WHITE_SPACE))
-    if match is None:
+    parts = int_string_parts(value)
+    if parts is None:
         return None
-    sign, digits = match.groups()
-    significant = digits.lstrip("0") or "0"
+    sign, significant = parts
     if len(significant) >= _LONG_INT_STRING_DIGITS:
         return -_LONG_INT if sign == "-" else _LONG_INT
     return int(sign + significant)
@@ -1328,9 +1317,14 @@ class TaskChunksRangeConstraint(str, Enum):
     NONCONTIGUOUS = "NONCONTIGUOUS"
 
 
+# An ``int | FormatString`` field whose resolved value job creation reads as
+# an ``<intstring>`` (see ``read_resolved_int_string``).
+_IntOrFormatString = Annotated[Union[int, FormatString], BeforeValidator(read_resolved_int_string)]
+
+
 class TaskChunksDefinition(OpenJDModel_v2023_09):
-    defaultTaskCount: Union[int, FormatString]
-    targetRuntimeSeconds: Optional[Union[int, FormatString]] = None
+    defaultTaskCount: _IntOrFormatString
+    targetRuntimeSeconds: Optional[_IntOrFormatString] = None
     rangeConstraint: TaskChunksRangeConstraint
 
     _job_creation_metadata = JobCreationMetadata(
@@ -2741,9 +2735,22 @@ class JobIntParameterDefinition(NameIdentifierLengthMixin, OpenJDModel_v2023_09)
     @classmethod
     def _precheck_is_int_type(cls, value: Any) -> None:
         # prevent floats, bools, and other types from coercing into an int.
-        # strings that contain floats are handled by pydantic's checks.
         if not isinstance(value, (int, str)) or isinstance(value, bool):
             raise ValueError("Value must be an integer or integer string.")
+
+    @classmethod
+    def _read_int_string(cls, value: Any) -> Any:
+        """``value`` read as an ``<intstring>`` (Template Schemas §7.5) when it
+        is a string, else ``value``. Pydantic's own string-to-int coercion is
+        not used because it also reads digit separators (``"3_0"``) and
+        ``"3.0"``. A string that is not an ``<intstring>`` gets the error
+        pydantic gives for a string it cannot read as an integer."""
+        if isinstance(value, str):
+            parsed = parse_int_string(value)
+            if parsed is None:
+                raise PydanticKnownError("int_parsing")
+            return parsed
+        return value
 
     @field_validator("minValue", mode="before")
     @classmethod
@@ -2751,7 +2758,7 @@ class JobIntParameterDefinition(NameIdentifierLengthMixin, OpenJDModel_v2023_09)
         if value is None:
             return value
         cls._precheck_is_int_type(value)
-        return value
+        return cls._read_int_string(value)
 
     @field_validator("maxValue", mode="before")
     @classmethod
@@ -2759,7 +2766,7 @@ class JobIntParameterDefinition(NameIdentifierLengthMixin, OpenJDModel_v2023_09)
         if value is None:
             return value
         cls._precheck_is_int_type(value)
-        return value
+        return cls._read_int_string(value)
 
     @field_validator("allowedValues", mode="before")
     @classmethod
@@ -2769,7 +2776,10 @@ class JobIntParameterDefinition(NameIdentifierLengthMixin, OpenJDModel_v2023_09)
         if value is None:
             raise ValueError(_ALLOWED_VALUES_NONE_ERROR)
 
+        if not isinstance(value, list):
+            return value
         errors = list[InitErrorDetails]()
+        items = list[Any]()
         for i, item in enumerate(value):
             if isinstance(item, bool) or not isinstance(item, (int, str)):
                 try:
@@ -2783,9 +2793,14 @@ class JobIntParameterDefinition(NameIdentifierLengthMixin, OpenJDModel_v2023_09)
                             input=item,
                         )
                     )
+                continue
+            try:
+                items.append(cls._read_int_string(item))
+            except PydanticKnownError as e:
+                errors.append(InitErrorDetails(type=e.type, loc=(i,), input=item))
         if errors:
             raise ValidationError.from_exception_data(cls.__name__, line_errors=errors)
-        return value
+        return items
 
     @field_validator("default", mode="before")
     @classmethod
@@ -2793,7 +2808,7 @@ class JobIntParameterDefinition(NameIdentifierLengthMixin, OpenJDModel_v2023_09)
         if value is None:
             return value
         cls._precheck_is_int_type(value)
-        return value
+        return cls._read_int_string(value)
 
     @field_validator("maxValue")
     @classmethod
@@ -2897,12 +2912,12 @@ class JobIntParameterDefinition(NameIdentifierLengthMixin, OpenJDModel_v2023_09)
                 f"Value ({value}) for parameter {self.name} must an integer or integer string."
             )
         if isinstance(value, str):
-            try:
-                value = int(value)
-            except ValueError:
+            parsed = parse_int_string(value)
+            if parsed is None:
                 raise ValueError(
                     f"Value ({value}) for parameter {self.name} must an integer or integer string."
                 )
+            value = parsed
         if self.allowedValues and value not in self.allowedValues:
             raise ValueError(f"Parameter {self.name} value ({value}) not in allowedValues.")
         if self.minValue and value < self.minValue:
