@@ -433,16 +433,18 @@ impl PyExprType {
         h.finish()
     }
 
-    /// The type itself: an `ExprType` is immutable, so a copy needs no
+    /// An equal `ExprType`: the type is immutable, so a copy needs no
     /// walk over its type parameters.
     fn __copy__(&self) -> Self {
         self.clone()
     }
 
-    /// The type itself, as for `__copy__`. `copy.deepcopy` calls this
+    /// An equal `ExprType`, as for `__copy__`. `copy.deepcopy` calls this
     /// instead of reducing the type, which would recurse through each
-    /// level of its type parameters.
-    fn __deepcopy__(&self, _memo: &Bound<'_, PyAny>) -> Self {
+    /// level of its type parameters. `memo` is not needed: nothing in the
+    /// copy is shared with other objects.
+    fn __deepcopy__(&self, memo: &Bound<'_, PyAny>) -> Self {
+        let _ = memo;
         self.clone()
     }
 

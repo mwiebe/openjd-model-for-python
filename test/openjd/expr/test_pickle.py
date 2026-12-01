@@ -251,9 +251,10 @@ def _frame_depth() -> int:
 
 @pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy], ids=["copy", "deepcopy"])
 def test_expr_type_copies_without_recursing(copier):
-    """``copy.copy`` and ``copy.deepcopy`` of an ``ExprType`` return the type
-    without walking its type parameters, so a 64-deep type copies with only a
-    few frames to spare."""
+    """``copy.copy`` and ``copy.deepcopy`` of an ``ExprType`` return an equal
+    type without walking its type parameters, so a 64-deep type copies with
+    only a few frames to spare. (``copy.copy`` never walked them; that case
+    guards the behavior ``__copy__`` keeps.)"""
     t = _nested_list_type(64)
     limit = sys.getrecursionlimit()
     sys.setrecursionlimit(_frame_depth() + 20)
@@ -264,6 +265,11 @@ def test_expr_type_copies_without_recursing(copier):
     assert copied == t
     assert type(copied) is ExprType
     assert str(copied) == "list[" * 63 + "int" + "]" * 63
+
+
+def test_expr_type_deepcopy_takes_memo_by_name():
+    t = ExprType("list[int]")
+    assert t.__deepcopy__(memo={}) == t
 
 
 def test_expr_value_with_deep_type_deep_copies_without_recursing():

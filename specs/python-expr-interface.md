@@ -142,8 +142,8 @@ has) takes at least one (`Signature requires at least one type parameter
 (its return type), got 0`), a union takes any number, and every other type
 takes none (`Int does not accept type parameters, got 1`).
 
-An `ExprType` is immutable, so `copy.copy` and `copy.deepcopy` return it
-without walking its type parameters, at any depth.
+An `ExprType` is immutable, so `copy.copy` and `copy.deepcopy` return an
+equal `ExprType` without walking its type parameters, at any depth.
 
 An `ExprType` is at most 64 levels deep: each list, union or signature adds
 a level, and `unresolved[T]` is as deep as `T`. `ExprType(TypeCode,
@@ -285,8 +285,11 @@ element that is an unresolved value (an `ExprValue.unresolved(...)` or an
 `ExprType`), in the outer list or an inner one, raises `TypeError`, as the
 v0 reference does: `Cannot construct a list containing unresolved values.
 Use ExprValue.unresolved() to create unresolved list types for type
-checking.` Elements whose types don't join raise `TypeError`: `List
-contains incompatible types: int, string`.
+checking.` A list nested more than 2 levels deep raises `TypeError: Lists
+may be nested at most 2 levels deep` first, even with an unresolved element
+(the v0 reference reports the unresolved element). Elements whose types
+don't join raise `TypeError`: `List contains incompatible types: int,
+string`.
 
 **How an unresolved operand propagates.** Three rules are worth stating,
 because each decides whether an expression errors or concludes unresolved,

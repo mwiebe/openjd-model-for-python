@@ -805,15 +805,16 @@ class ExprType:
     def __hash__(self) -> builtins.int: ...
     def __copy__(self) -> ExprType:
         r"""
-        The type itself: an `ExprType` is immutable, so a copy needs no
+        An equal `ExprType`: the type is immutable, so a copy needs no
         walk over its type parameters.
         """
 
-    def __deepcopy__(self, _memo: typing.Any) -> ExprType:
+    def __deepcopy__(self, memo: typing.Any) -> ExprType:
         r"""
-        The type itself, as for `__copy__`. `copy.deepcopy` calls this
+        An equal `ExprType`, as for `__copy__`. `copy.deepcopy` calls this
         instead of reducing the type, which would recurse through each
-        level of its type parameters.
+        level of its type parameters. `memo` is not needed: nothing in the
+        copy is shared with other objects.
         """
 
     def __reduce__(

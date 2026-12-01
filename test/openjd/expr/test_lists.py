@@ -965,6 +965,12 @@ class TestExprValueListConstructionErrors:
             ExprValue([[1], [2, ExprValue.unresolved(ExprType("int"))]])
         assert str(exc_info.value) == self._UNRESOLVED_MESSAGE
 
+    def test_too_deep_list_with_unresolved_reports_the_depth(self) -> None:
+        # The depth check runs first (openjd-expr ``make_list``).
+        with pytest.raises(TypeError) as exc_info:
+            ExprValue([[[1]], ExprValue.unresolved(ExprType("int"))])
+        assert str(exc_info.value) == "Lists may be nested at most 2 levels deep"
+
     def test_typed_list_with_unresolved_raises_type_error(self) -> None:
         # The ``type=`` constructor path builds the list the same way.
         with pytest.raises(TypeError) as exc_info:
