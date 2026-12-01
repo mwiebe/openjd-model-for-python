@@ -329,8 +329,8 @@ normalized as `posixpath.normpath` or `ntpath.normpath` normalizes them,
 so with a relative `current_working_dir` such as `rel/dir` a `..` with
 nothing before it to cancel is kept (`../../../x` is `../x`) and an empty
 result is `.`. A `current_working_dir` of `.` leaves a relative value as
-submitted, as v0 does; an absolute submitted value is returned as
-written. `minLength` and
+submitted, `.` segments included (`x/./y` stays `x/./y`, where v0 gives
+`x/y`); an absolute submitted value is returned as written. `minLength` and
 `maxLength` count characters, not UTF-8 bytes, as v0 does (openjd-rs#615). A default's
 constraints are checked against the joined value. URI values are refused. Violations raise `DecodeValidationError` (openjd-rs#421).
 

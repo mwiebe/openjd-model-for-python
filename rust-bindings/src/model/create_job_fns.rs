@@ -139,13 +139,13 @@ pub(crate) fn py_preprocess_job_parameters(
     // Pass ``job_template_dir`` through verbatim so the upstream
     // diagnostic ("The value supplied for the job template dir, X,
     // is not an absolute path.") names the path the caller actually
-    // supplied — earlier versions rewrote `"."` to `""` here, which
-    // leaked into the diagnostic as an empty placeholder.
+    // supplied, `"."` included.
     let tdir = job_template_dir.to_str().unwrap_or("");
     // A ``current_working_dir`` of `"."` is passed as `""`, which
     // upstream's PATH-value handling reads as "skip the join" (see
     // ``preprocess_job_parameters`` in the upstream crate), so a
-    // relative value comes back as submitted, as in the v0 reference.
+    // relative value comes back as submitted, which matches the v0
+    // reference except that v0 drops `.` segments.
     // Passed as `"."` it would be joined and normalized instead
     // (`sub/..` would become `.`). The CWD never appears in an error
     // message.

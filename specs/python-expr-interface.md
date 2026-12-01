@@ -138,7 +138,7 @@ a level, and `unresolved[T]` is as deep as `T`. `ExprType(TypeCode, params)`,
 `ExpressionError` with `Type nesting depth exceeded limit (64)` when the
 result would be deeper, and so does evaluating or type-checking an
 expression whose type would be deeper, such as 32 list comprehensions
-each the body of the next. A spec-form string is parsed to at most 10 levels of
+over an unresolved value, each the body of the next. A spec-form string is parsed to at most 10 levels of
 nesting, and a deeper one raises `ValueError` (`Type nesting depth
 exceeded`).
 

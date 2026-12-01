@@ -353,6 +353,18 @@ divergence flagged in §8.
   normalizing. openjd-specifications#191 (§2.2, §2.12) makes the v1
   behaviour normative, so v0 is the side to fix. Pinned as strict xfails in
   `test/openjd/model_v1/test_known_gaps.py`.
+* **Decode messages for openjd-model 0.17.0 refusals** — a number or
+  boolean in a format-string field and an empty description fail with
+  serde's message and no field path (v0: `String required` and
+  `String should have at least 1 character` at the field). A complex
+  interpolation without EXPR is a `ModelValidationError` (v0: a
+  `DecodeValidationError` parse error). Accept/reject agrees; the spec
+  documents the messages.
+* **An environment `variables` value of type `noreturn`** — such as
+  `{{ bool(path("/tmp")) }}` fails v1 decode with `Cannot coerce noreturn
+  to string`; v0 decodes it. The spec documents it.
+* **A `current_working_dir` of `.`** — v1 returns a relative PATH value as
+  submitted, `.` segments included; v0 drops `.` segments.
 
 ## 6. Build and Test Results
 

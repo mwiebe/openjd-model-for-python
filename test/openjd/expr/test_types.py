@@ -865,9 +865,10 @@ class TestExprTypeDepthLimit:
 
         values = {"X": ExprValue.unresolved(ExprType("list[int]"))}
         parse_expression(nested(31)).typecheck(values=values)
+        expr = nested(32)
         with pytest.raises(ExpressionError) as exc_info:
-            parse_expression(nested(32)).typecheck(values=values)
-        assert str(exc_info.value).split("\n")[0] == self._MESSAGE
+            parse_expression(expr).typecheck(values=values)
+        assert str(exc_info.value) == f"{self._MESSAGE}\n  {expr}\n  ^{'~' * (len(expr) - 1)}"
 
     def test_a_string_nests_at_most_10_levels(self) -> None:
         ten = "list[" * 10 + "int" + "]" * 10

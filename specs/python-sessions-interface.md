@@ -270,7 +270,7 @@ from `resolved_symtab`, it runs `onExit` with the table the environment
 was entered with (openjd-rs#536). Creating a cross-user `Session` raises
 `SessionError` when the session user's group can't be resolved or set
 on a session directory; the directory's mode is never widened instead
-(openjd-rs#603). A cancel of a cross-user action (from
+(openjd-rs#603). On POSIX, a cancel of a cross-user action (from
 `cancel_action`, a timeout, or a cancel token) needs no file descriptor
 beyond those the session opened at setup, so it is delivered even when
 the process has run out of them (openjd-rs#575). White space around a number in an INT

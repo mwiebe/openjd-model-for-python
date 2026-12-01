@@ -1729,6 +1729,26 @@ class TestFormatStringFieldsTakeOnlyStrings:
         "fields,found",
         [
             pytest.param({"name": 123}, "integer `123`", id="job name int"),
+            pytest.param(
+                {"steps": [{"name": "S", "script": {"actions": {"onRun": {"command": 5}}}}]},
+                "integer `5`",
+                id="command int",
+            ),
+            pytest.param(
+                {
+                    "steps": [
+                        {
+                            "name": "S",
+                            "script": {
+                                "embeddedFiles": [{"name": "F", "type": "TEXT", "data": 5}],
+                                "actions": {"onRun": {"command": "echo"}},
+                            },
+                        }
+                    ]
+                },
+                "integer `5`",
+                id="embedded data int",
+            ),
             pytest.param({"steps": _step_action(args=[5])}, "integer `5`", id="args int"),
             pytest.param(
                 {"steps": _step_action(args=[1.5])}, "floating point `1.5`", id="args float"
@@ -1765,10 +1785,36 @@ class TestEmptyDescriptionIsRefused:
     """A ``<Description>`` has at least 1 character (Template Schemas §7.2,
     openjd-rs#633), as the v0 reference requires."""
 
-    def test_empty_job_description(self) -> None:
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            pytest.param({"description": ""}, id="job"),
+            pytest.param(
+                {
+                    "steps": [
+                        {
+                            "name": "S",
+                            "description": "",
+                            "script": {"actions": {"onRun": {"command": "echo"}}},
+                        }
+                    ]
+                },
+                id="step",
+            ),
+            pytest.param(
+                {"parameterDefinitions": [{"name": "P", "type": "STRING", "description": ""}]},
+                id="parameter",
+            ),
+            pytest.param(
+                {"jobEnvironments": [{"name": "E", "description": "", "variables": {"A": "b"}}]},
+                id="environment",
+            ),
+        ],
+    )
+    def test_empty_description(self, fields: dict[str, Any]) -> None:
         import openjd.model as v0
 
-        template = _job_template(description="")
+        template = _job_template(**fields)
         with pytest.raises(DecodeValidationError) as exc_info:
             decode_job_template(template=template)
         assert str(exc_info.value) == (
@@ -1819,12 +1865,13 @@ class TestBareReferencesWithoutExpr:
             "\tcomplex expressions require the EXPR extension."
         )
 
-    def test_a_whole_field_range_expression_is_refused(self) -> None:
+    @pytest.mark.parametrize("param_type", ["STRING", "PATH", "FLOAT"])
+    def test_a_whole_field_range_expression_is_refused(self, param_type: str) -> None:
         template = _job_template(
             parameterDefinitions=[{"name": "P", "type": "STRING", "default": "x"}],
             steps=[
                 _space_step(
-                    [{"name": "R", "type": "STRING", "range": "{{ [Param.P + '_a', Param.P] }}"}]
+                    [{"name": "R", "type": param_type, "range": "{{ [Param.P + '_a', Param.P] }}"}]
                 )
             ],
         )
@@ -1913,3 +1960,54 @@ def test_a_chunk_int_range_of_the_most_negative_value_is_refused() -> None:
         "\tCHUNK[INT] parameter 'F' range expression error: value -9223372036854775808 "
         "exceeds the CHUNK[INT] range value bound (magnitude must be below 2^62)"
     )
+
+
+@pytest.mark.parametrize("where", ["job environment", "step environment"])
+def test_an_environment_variable_of_type_noreturn_is_refused(where: str) -> None:
+    """A ``variables`` value must coerce to a string, which ``noreturn`` does not.
+    The same expression in ``args`` or embedded-file ``data`` decodes, and v0
+    decodes all of them."""
+    import openjd.model as v0
+
+    expr = '{{ bool(path("/tmp")) }}'
+    environment = [{"name": "E", "variables": {"V": expr}}]
+    step: dict[str, Any] = {"name": "S", "script": {"actions": {"onRun": {"command": "echo"}}}}
+    if where == "job environment":
+        template = _job_template(extensions=["EXPR"], jobEnvironments=environment, steps=[step])
+        path = "jobEnvironments[0] -> variables -> V"
+    else:
+        template = _job_template(
+            extensions=["EXPR"], steps=[{**step, "stepEnvironments": environment}]
+        )
+        path = "steps[0] -> stepEnvironments[0] -> variables -> V"
+    with pytest.raises(ModelValidationError) as exc_info:
+        decode_job_template(template=template, supported_extensions=["EXPR"])
+    assert str(exc_info.value) == (
+        f"1 validation error for JobTemplate\n{path}:\n"
+        "\tFailed to parse interpolation expression at [0, 24]. Cannot coerce noreturn to string\n"
+        '  bool(path("/tmp"))\n'
+        "  ^~~~~~~~~~~~~~~~~~"
+    )
+    v0.decode_job_template(template=template, supported_extensions=["EXPR"])
+
+
+def test_a_noreturn_arg_or_embedded_file_decodes() -> None:
+    import openjd.model as v0
+
+    expr = '{{ bool(path("/tmp")) }}'
+    template = _job_template(
+        extensions=["EXPR"],
+        steps=[
+            {
+                "name": "S",
+                "script": {
+                    "embeddedFiles": [{"name": "F", "type": "TEXT", "data": expr}],
+                    "actions": {"onRun": {"command": "echo", "args": [expr]}},
+                },
+            }
+        ],
+    )
+    assert isinstance(
+        decode_job_template(template=template, supported_extensions=["EXPR"]), JobTemplate
+    )
+    v0.decode_job_template(template=template, supported_extensions=["EXPR"])
