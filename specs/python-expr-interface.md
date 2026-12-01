@@ -133,10 +133,15 @@ bindings = generic.match_type(concrete)   # {TypeCode.TYPEVAR_T: ExprType("int")
 generic.substitute(bindings)              # ExprType("list[int]")
 ```
 
+Every `ExprType` `t` can be rebuilt from its parts:
+`ExprType(t.type_code, t.type_params) == t`, a signature included
+(`ExprType(TypeCode.SIGNATURE, [ExprType("int"), ExprType("int")])` is
+`(int) -> int`).
+
 `ExprType(TypeCode, params)` and `ExprType(name, params)` check the number
 of type parameters and raise `ValueError` on a mismatch: `list` and
 `unresolved` take exactly one (`List requires exactly one type parameter,
-got 0`), a signature (`"signature"`, whose parameters are its argument
+got 0`), a signature (`TypeCode.SIGNATURE` or `"signature"`, whose parameters are its argument
 types followed by its return type, the type `ExprType("(int) -> string")`
 has) takes at least one (`Signature requires at least one type parameter
 (its return type), got 0`), a union takes any number, and every other type
@@ -169,7 +174,12 @@ TypeCode.UNRESOLVED   # placeholder for unknown values during type checking
 
 **Members:** `NULLTYPE`, `BOOL`, `INT`, `FLOAT`, `STRING`, `PATH`, `LIST`,
 `RANGE_EXPR`, `ANY`, `UNION`, `NORETURN`, `UNRESOLVED`, `TYPEVAR_T`,
-`TYPEVAR_T1`, `TYPEVAR_T2`, `TYPEVAR_T3`
+`TYPEVAR_T1`, `TYPEVAR_T2`, `TYPEVAR_T3`, `SIGNATURE`
+
+`SIGNATURE` is the type code of a function signature such as
+`ExprType("(int) -> string")`, whose `type_params` are its argument types
+followed by its return type (`[ExprType("int"), ExprType("string")]`). The
+pure-Python reference has no signature type and no `SIGNATURE` member.
 
 > **Not an `IntEnum` subclass.** The pure-Python reference declares
 > `class TypeCode(IntEnum)`; the Rust-backed binding is a pyo3 enum

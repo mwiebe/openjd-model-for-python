@@ -72,6 +72,7 @@ def test_path_format_pickle_round_trip(value):
         TypeCode.TYPEVAR_T1,
         TypeCode.TYPEVAR_T2,
         TypeCode.TYPEVAR_T3,
+        TypeCode.SIGNATURE,
     ],
 )
 def test_type_code_pickle_round_trip(value):

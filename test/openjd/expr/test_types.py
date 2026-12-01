@@ -806,6 +806,45 @@ class TestExprTypeArityValidation:
         assert str(t) == "(int) -> string"
         assert str(ExprType("signature", [ExprType("int")])) == "() -> int"
 
+    def test_signature_type_code(self) -> None:
+        t = ExprType("(int) -> int")
+        assert t.type_code == TypeCode.SIGNATURE
+        assert t.type_code.name == "SIGNATURE"
+        assert t.type_params == [ExprType("int"), ExprType("int")]
+        assert ExprType(TypeCode.SIGNATURE, [ExprType("int"), ExprType("int")]) == t
+
+    def test_signature_type_code_requires_a_return_type(self) -> None:
+        with pytest.raises(ValueError) as exc_info:
+            ExprType(TypeCode.SIGNATURE)
+        assert str(exc_info.value) == (
+            "Signature requires at least one type parameter (its return type), got 0"
+        )
+
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            "int",
+            "nulltype",
+            "range_expr",
+            "any",
+            "noreturn",
+            "T",
+            "T3",
+            "list[list[path]]",
+            "int | string",
+            "int?",
+            "unresolved[list[int]]",
+            "() -> int",
+            "(int) -> int",
+            "(T, list[T1]) -> string?",
+            "list[(int) -> int]",
+        ],
+    )
+    def test_rebuilds_from_type_code_and_params(self, spec: str) -> None:
+        # Every type can be rebuilt from its parts, a signature included.
+        t = ExprType(spec)
+        assert ExprType(t.type_code, t.type_params) == t
+
     def test_primitive_rejects_params(self) -> None:
         # Primitives (INT, STRING, BOOL, FLOAT, PATH, RANGE_EXPR,
         # NULLTYPE) take no type parameters.

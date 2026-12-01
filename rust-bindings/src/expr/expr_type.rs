@@ -46,6 +46,9 @@ pub(crate) enum PyTypeCode {
     TYPEVAR_T1,
     TYPEVAR_T2,
     TYPEVAR_T3,
+    /// A function signature, such as `(int) -> string`. Its type parameters
+    /// are its argument types followed by its return type.
+    SIGNATURE,
 }
 
 impl From<TypeCode> for PyTypeCode {
@@ -67,7 +70,7 @@ impl From<TypeCode> for PyTypeCode {
             TypeCode::TypeVarT1 => PyTypeCode::TYPEVAR_T1,
             TypeCode::TypeVarT2 => PyTypeCode::TYPEVAR_T2,
             TypeCode::TypeVarT3 => PyTypeCode::TYPEVAR_T3,
-            TypeCode::Signature => PyTypeCode::NORETURN, // no Python equivalent
+            TypeCode::Signature => PyTypeCode::SIGNATURE,
             // `TypeCode` is `#[non_exhaustive]`; if a new variant is
             // added crate-side it MUST be mirrored here. Surfacing a
             // panic at the binding boundary is preferable to silently
@@ -101,6 +104,7 @@ impl From<PyTypeCode> for TypeCode {
             PyTypeCode::TYPEVAR_T1 => TypeCode::TypeVarT1,
             PyTypeCode::TYPEVAR_T2 => TypeCode::TypeVarT2,
             PyTypeCode::TYPEVAR_T3 => TypeCode::TypeVarT3,
+            PyTypeCode::SIGNATURE => TypeCode::Signature,
         }
     }
 }
@@ -128,6 +132,7 @@ impl PyTypeCode {
             PyTypeCode::TYPEVAR_T1 => "TYPEVAR_T1",
             PyTypeCode::TYPEVAR_T2 => "TYPEVAR_T2",
             PyTypeCode::TYPEVAR_T3 => "TYPEVAR_T3",
+            PyTypeCode::SIGNATURE => "SIGNATURE",
         }
     }
 
