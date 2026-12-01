@@ -12,6 +12,7 @@ from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import core_schema
 
 from ._errors import ExpressionError, TokenError
+from ._int64 import INT64_MAX, INT64_RANGE_TEXT, int64_digits_in_range, int_text, is_int64
 from ._tokenstream import Token, TokenStream, TokenType
 
 
@@ -46,12 +47,20 @@ class IntRangeExpr(Sized):
         self._range_length_indicies = []
         length = 0
         for r in self.ranges:
-            length += len(r)
+            length += r._count
             self._range_length_indicies.append(length)
 
         self._length = length
 
         self._validate()
+
+        # An implementation limit: Template Schemas §3.4.1.1.1 does not bound
+        # the number of values, but len() returns at most sys.maxsize, which is
+        # INT64_MAX on a 64-bit host, and openjd-rs has the same limit.
+        if length > INT64_MAX:
+            raise ExpressionError(
+                f"Range expression has too many values; the maximum is {INT64_MAX}"
+            )
 
     @staticmethod
     def from_str(range_str: str) -> IntRangeExpr:
@@ -63,12 +72,15 @@ class IntRangeExpr(Sized):
         """Creates a range expression object from a list of integers/strings containing integers."""
         if len(values) == 0:
             return IntRangeExpr([])
-        elif len(values) == 1:
-            value = int(values[0])
+        # Convert to integers, remove duplicates, and sort
+        values_as_int: list[int] = sorted({int(i) for i in values})
+        for value in (values_as_int[0], values_as_int[-1]):
+            if not is_int64(value):
+                raise ExpressionError(f"Integer {int_text(value)} is outside {INT64_RANGE_TEXT}.")
+        if len(values_as_int) == 1:
+            value = values_as_int[0]
             return IntRangeExpr([IntRange(value, value)])
         else:
-            # Convert to integers, remove duplicates, and sort
-            values_as_int: list[int] = sorted({int(i) for i in values})
             # Find all the ranges, and concatenate them
             ranges = []
             start = end = values_as_int[0]
@@ -156,7 +168,7 @@ class IntRangeExpr(Sized):
             # With the ranges already sorted, we can just ensure that
             # earlier entries are completely less than later entries, regardless
             # of ascending vs. descending
-            if prev_range and max(prev_range.start, prev_range.end) >= min(
+            if prev_range is not None and max(prev_range.start, prev_range.end) >= min(
                 range_.start, range_.end
             ):
                 raise ValueError(
@@ -218,11 +230,17 @@ class IntRange(Sized):
         else:
             raise ValueError("Range: step must not be zero")
 
+    @property
+    def _count(self) -> int:
+        """The number of values. Unlike ``len()``, this is not limited to
+        ``sys.maxsize``."""
+        return (self._end - self._start) // self._step + 1
+
     def __str__(self) -> str:
-        len_self = len(self)
-        if len_self == 1:
+        count = self._count
+        if count == 1:
             return str(self._start)
-        elif len_self == 2:
+        elif count == 2:
             return f"{self._start},{self._end}"
         elif self.step == 1:
             return f"{self._start}-{self._end}"
@@ -347,6 +365,11 @@ class Parser:
                 "Unexpectedly reached end of expression when parsing an integer"
             ) from e
 
+        # An int is a 64-bit signed integer (Expression Language §1.2.1).
+        if not int64_digits_in_range(num_sign, token.value):
+            written = token.value if num_sign == "+" else num_sign + token.value
+            raise ExpressionError(f"Invalid integer '{written}' in '{self._tokens.expr}'")
+
         return num_sign, token
 
     def _range(self) -> IntRange:
@@ -442,5 +465,7 @@ class Parser:
 
         try:
             return IntRangeExpr(ranges)
+        except ExpressionError:
+            raise
         except ValueError as error:
             raise ExpressionError("Failed to create IntRangeExpr") from error

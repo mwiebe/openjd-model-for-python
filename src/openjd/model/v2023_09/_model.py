@@ -25,6 +25,7 @@ from pydantic import (
     Tag,
     ValidationError,
     ValidationInfo,
+    AfterValidator,
 )
 from pydantic_core import InitErrorDetails
 from pydantic.fields import ModelPrivateAttr
@@ -49,6 +50,7 @@ from .._internal._variable_reference_validation import (
     prevalidate_model_template_variable_references,
 )
 from .._range_expr import IntRangeExpr
+from .._int64 import INT64_RANGE_TEXT, check_int64, int64_digits_in_range, int_text, is_int64
 from .._symbol_table import SymbolTable
 from .._types import (
     DefinesTemplateVariables,
@@ -1304,6 +1306,29 @@ def _normalized_range_element(elem: str, to_int: bool) -> Any:
     return text.lstrip("+-") if _spells_zero(text) else text
 
 
+# An integer written as text: a sign and base-10 digits, with white space
+# around them. The digits are those int() reads, which _normalized_range_element
+# uses, so that both read the same text as an integer.
+_INT_TEXT = re.compile(r"\s*([+-]?)(\d+)\s*")
+
+
+def _check_int64_range_items(value: list[Any]) -> None:
+    """Raises ValueError when an item of an INT or CHUNK[INT] range list is an
+    integer outside the 64-bit signed integer range, written as an int or as
+    text. A format string item is checked only when it has no expressions,
+    since job creation checks what one with expressions resolves to. Text that
+    is not an integer is left to the other validators."""
+    for item in value:
+        if isinstance(item, FormatString) and len(item.expressions) != 0:
+            continue
+        if isinstance(item, str):
+            match = _INT_TEXT.fullmatch(str(item))
+            if match is not None and not int64_digits_in_range(*match.groups()):
+                raise ValueError(f"Range item {item.strip()} is outside {INT64_RANGE_TEXT}.")
+        elif isinstance(item, int) and not isinstance(item, bool) and not is_int64(item):
+            raise ValueError(f"Range item {int_text(item)} is outside {INT64_RANGE_TEXT}.")
+
+
 # Target model for task parameters when instantiating a job.
 class RangeListTaskParameterDefinition(OpenJDModel_v2023_09):
     # element type of items in the range
@@ -1346,6 +1371,26 @@ class RangeListTaskParameterDefinition(OpenJDModel_v2023_09):
         # the same limit as literal template ranges — matching openjd-rs's
         # resolve-time checks in create_job (ranges.rs).
         return validate_task_param_range_list_len(value)
+
+    @field_validator("range")
+    @classmethod
+    def _validate_int64_range_items(cls, value: Any, info: ValidationInfo) -> Any:
+        # The items of an INT or CHUNK[INT] range on the job model, including
+        # those job creation resolves. Text longer than a string item can be
+        # is read as an int or, failing that, as a float or a Decimal: an
+        # integer with more digits than int() converts becomes inf, and
+        # non-ASCII digits become a Decimal.
+        if info.data.get("type") in (
+            TaskParameterType.INT,
+            TaskParameterType.CHUNK_INT,
+        ) and isinstance(value, list):
+            for item in value:
+                if isinstance(item, (float, Decimal)):
+                    raise ValueError(
+                        f"Range item {item} is a {type(item).__name__}, not an integer."
+                    )
+            _check_int64_range_items(value)
+        return value
 
     @field_validator("range")
     @classmethod
@@ -1475,7 +1520,8 @@ def _validate_int_range_elements(value: Any) -> Any:
     """Shared ``range`` post-validator for the INT and CHUNK[INT]
     task-parameter definitions: a literal range-expression string must parse
     against the ``<IntRangeExpr>`` grammar; a list-form range is length-capped
-    (§3.4). The expansion of a range expression is deliberately not capped —
+    (§3.4) and its integer items are 64-bit signed integers (Expression
+    Language §1.2.1). The expansion of a range expression is deliberately not capped —
     see ``_MAX_TASK_PARAM_RANGE_LEN``.
     """
     if isinstance(value, FormatString):
@@ -1489,6 +1535,7 @@ def _validate_int_range_elements(value: Any) -> Any:
                 raise ValueError(str(e))
     else:
         validate_task_param_range_list_len(value)
+        _check_int64_range_items(value)
     return value
 
 
@@ -2065,7 +2112,11 @@ class JobParameterType(str, Enum):
 
 
 AllowedParameterStringValueList = Annotated[list[ParameterStringValue], Field(min_length=1)]
-AllowedIntParameterList = Annotated[list[int], Field(min_length=1)]
+# An ``int`` field holding an INT value, which is a 64-bit signed integer
+# (Expression Language §1.2.1).
+_Int64 = Annotated[int, AfterValidator(check_int64)]
+_StrictInt64 = Annotated[StrictInt, AfterValidator(check_int64)]
+AllowedIntParameterList = Annotated[list[_Int64], Field(min_length=1)]
 AllowedFloatParameterList = Annotated[list[Decimal], Field(min_length=1)]
 UserInterfaceLabelStringValue = Annotated[
     str,
@@ -2622,10 +2673,10 @@ class JobIntParameterDefinition(NameIdentifierLengthMixin, OpenJDModel_v2023_09)
     userInterface: Optional[JobIntParameterDefinitionUserInterface] = None
     description: Optional[Description] = None
     # Note: Ordering of the following fields is essential for the validators to work correctly.
-    minValue: Optional[int] = None  # noqa: N815
-    maxValue: Optional[int] = None  # noqa: N815
+    minValue: Optional[_Int64] = None  # noqa: N815
+    maxValue: Optional[_Int64] = None  # noqa: N815
     allowedValues: Optional[AllowedIntParameterList] = None  # noqa: N815
-    default: Optional[int] = None
+    default: Optional[_Int64] = None
 
     _template_variable_definitions = DefinesTemplateVariables(
         defines={
@@ -2815,6 +2866,10 @@ class JobIntParameterDefinition(NameIdentifierLengthMixin, OpenJDModel_v2023_09)
                 raise ValueError(
                     f"Value ({value}) for parameter {self.name} must an integer or integer string."
                 )
+        if not is_int64(value):
+            raise ValueError(
+                f"Value ({int_text(value)}) for parameter {self.name} is outside {INT64_RANGE_TEXT}."
+            )
         if self.allowedValues and value not in self.allowedValues:
             raise ValueError(f"Parameter {self.name} value ({value}) not in allowedValues.")
         if self.minValue and value < self.minValue:
@@ -3906,9 +3961,9 @@ class _ListIntItemConstraint(OpenJDModel_v2023_09):
     """`item:` constraints for LIST[INT] elements (and the inner items of
     LIST[LIST[INT]])."""
 
-    allowedValues: Optional[list[StrictInt]] = None  # noqa: N815
-    minValue: Optional[StrictInt] = None  # noqa: N815
-    maxValue: Optional[StrictInt] = None  # noqa: N815
+    allowedValues: Optional[list[_StrictInt64]] = None  # noqa: N815
+    minValue: Optional[_StrictInt64] = None  # noqa: N815
+    maxValue: Optional[_StrictInt64] = None  # noqa: N815
 
 
 class _ListFloatItemConstraint(OpenJDModel_v2023_09):
@@ -3984,6 +4039,8 @@ def _check_int_item(name: str, item: Any, c: Optional[_ListIntItemConstraint]) -
         raise ValueError(
             f"Parameter {name}: list items must be integers, got {type(item).__name__}."
         )
+    if not is_int64(item):
+        raise ValueError(f"Parameter {name}: item {int_text(item)} is outside {INT64_RANGE_TEXT}.")
     if c is None:
         return
     _check_numeric_item_bounds(name, item, item, c.minValue, c.maxValue, c.allowedValues)
