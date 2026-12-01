@@ -6,7 +6,8 @@ import sys
 import pytest
 from pathlib import PurePath, PurePosixPath
 from openjd.expr import evaluate_expression, ExprValue, ExpressionError, SymbolTable
-from openjd.expr import ExprProfile, HostContext
+from openjd.expr import ExprProfile, HostContext, FormatString, FormatStringValidationError
+from openjd.expr import parse_expression
 from openjd.expr import PathFormat
 
 HOST_PATH_FORMAT = PathFormat.WINDOWS if sys.platform == "win32" else PathFormat.POSIX
@@ -612,7 +613,7 @@ class TestLiteralPathsWithoutAHost:
     """``HostContext.unresolved()`` stands in for a worker whose path format
     isn't known yet, so a function that reads a literal string as a path
     returns an unresolved value there (openjd-rs#611). Without host context the
-    literal is a POSIX path and is evaluated."""
+    literal is evaluated in the call's path format."""
 
     @pytest.mark.parametrize(
         "expr,type_name",
@@ -628,4 +629,30 @@ class TestLiteralPathsWithoutAHost:
         assert repr(result) == f'ExprValue.unresolved(ExprType("{type_name}"))'
 
     def test_no_host_context_evaluates_the_literal(self) -> None:
-        assert evaluate_expression('path("/tmp")').item() == "/tmp"
+        result = evaluate_expression('path("/tmp")', path_format=PathFormat.POSIX)
+        assert result.item() == "/tmp"
+
+
+class TestStaticChecksTakeAPathFormat:
+    """``FormatString.validate_expressions`` and ``ParsedExpression.typecheck``
+    read a literal path in the ``path_format`` given."""
+
+    _EXPR = 'path("//server/share/x").parts[2]'
+    _CARET = f"  {_EXPR}\n  {'~' * 30}^~~"
+
+    def test_typecheck(self) -> None:
+        parsed = parse_expression(self._EXPR)
+        parsed.typecheck(path_format=PathFormat.POSIX)
+        with pytest.raises(ExpressionError) as exc_info:
+            parsed.typecheck(path_format=PathFormat.WINDOWS)
+        assert str(exc_info.value) == f"Index 2 out of bounds for list of length 2\n{self._CARET}"
+
+    def test_validate_expressions(self) -> None:
+        fs = FormatString("{{ " + self._EXPR + " }}")
+        fs.validate_expressions({}, path_format=PathFormat.POSIX)
+        with pytest.raises(FormatStringValidationError) as exc_info:
+            fs.validate_expressions({}, path_format=PathFormat.WINDOWS)
+        assert str(exc_info.value) == (
+            "Failed to parse interpolation expression at [0, 39]. "
+            f"Index 2 out of bounds for list of length 2\n{self._CARET}"
+        )

@@ -980,7 +980,11 @@ class FormatString:
         """
 
     def validate_expressions(
-        self, symtab: typing.Any, *, profile: typing.Optional[ExprProfile] = None
+        self,
+        symtab: typing.Any,
+        *,
+        profile: typing.Optional[ExprProfile] = None,
+        path_format: typing.Optional[PathFormat] = None,
     ) -> None:
         r"""
         Validate every ``{{...}}`` interpolation against ``symtab``,
@@ -996,13 +1000,17 @@ class FormatString:
         `FormatString::validate_expressions(symtab, opts)`.
         Returns `None` on success.
 
-        The options carry the library only — the same ones `resolve`
+        The options carry the library and, when given, the path
+        format; otherwise they are the same ones `resolve`
         and `resolve_string` above build, since validation has to
         observe the values resolution will produce, including its lack
         of a target type and its default evaluation budgets. The crate
         returns a `StaticResolution` (resolved-length bound and, when
         fully concrete, the resolved value); this binding is pass/fail
         only and discards it.
+
+        `path_format` is the format a literal path is read in; it
+        defaults to the host's, which is the format `resolve` uses.
         """
 
     def __str__(self) -> builtins.str: ...
@@ -1875,7 +1883,22 @@ class ParsedExpression:
         *,
         values: typing.Optional[typing.Any] = None,
         profile: typing.Optional[ExprProfile] = None,
-    ) -> None: ...
+        path_format: typing.Optional[PathFormat] = None,
+    ) -> None:
+        r"""
+        Type-check the expression against a symbol table of (typically
+        unresolved) typed placeholders, without extracting a concrete value.
+
+        Succeeds when the expression is well-typed for the given symbol types —
+        including when the result is an unresolved value that merely depends on
+        a runtime symbol — and raises only on a genuine type/evaluation error.
+        Unlike :meth:`evaluate`, it discards the result, so it never raises the
+        "cannot extract value from unresolved" boundary error, and a caller
+        tells a type error from a runtime-dependent value without reading the
+        message. ``path_format`` is the format a literal path is read in, as
+        for :meth:`evaluate`; it defaults to the host's.
+        """
+
     def evaluate(
         self,
         *,

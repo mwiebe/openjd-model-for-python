@@ -99,14 +99,16 @@ impl PyParsedExpression {
     /// including when the result is an unresolved value that merely depends on
     /// a runtime symbol — and raises only on a genuine type/evaluation error.
     /// Unlike :meth:`evaluate`, it discards the result, so it never raises the
-    /// "cannot extract value from unresolved" boundary error; callers no longer
-    /// need to sniff the error message to tell a real type error from a
-    /// runtime-dependent one.
-    #[pyo3(signature = (*, values=None, profile=None))]
+    /// "cannot extract value from unresolved" boundary error, and a caller
+    /// tells a type error from a runtime-dependent value without reading the
+    /// message. ``path_format`` is the format a literal path is read in, as
+    /// for :meth:`evaluate`; it defaults to the host's.
+    #[pyo3(signature = (*, values=None, profile=None, path_format=None))]
     fn typecheck(
         &self,
         values: Option<&Bound<'_, pyo3::PyAny>>,
         profile: Option<&PyExprProfile>,
+        path_format: Option<PyPathFormat>,
     ) -> PyResult<()> {
         let symtab;
         let symtab_refs: Vec<&SymbolTable> = if let Some(v) = values {
@@ -116,10 +118,11 @@ impl PyParsedExpression {
             vec![]
         };
         let lib = profile_for_call(profile);
-        self.inner
-            .with_library(&lib)
-            .evaluate(&symtab_refs)
-            .map_err(expr_err_to_py)?;
+        let mut builder = self.inner.with_library(&lib);
+        if let Some(pf) = path_format {
+            builder = builder.with_path_format(pf.into());
+        }
+        builder.evaluate(&symtab_refs).map_err(expr_err_to_py)?;
         Ok(())
     }
 

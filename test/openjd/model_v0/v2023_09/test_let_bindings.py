@@ -270,6 +270,14 @@ class TestHostContextScope:
             _decode(template)
         assert str(exc_info.value) == (f"1 validation errors for JobTemplate\nname:\n\t{message}")
 
+    def test_a_literal_path_in_job_name_is_read_as_posix_on_every_os(self):
+        """openjd-rs reads a TEMPLATE-scope literal path as POSIX whatever OS
+        checks the template. On Windows, ``//server/share/x`` has two parts."""
+        template = _job([{"name": "S", "script": _onrun("hi")}]) | {
+            "name": '{{ path("//server/share/x").parts[2] }}'
+        }
+        _decode(template)
+
     def test_a_host_context_function_in_job_name_is_reported_once(self):
         template = _job([{"name": "S", "script": _onrun("hi")}]) | {
             "name": "{{ apply_path_mapping('/x') }}"

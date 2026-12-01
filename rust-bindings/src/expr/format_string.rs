@@ -11,6 +11,7 @@ use openjd_expr::format_string::{FormatString, FormatStringOptions};
 use crate::expr::errors::{expr_err_to_py, format_string_validation_err_to_py};
 use crate::expr::evaluate::profile_for_call;
 use crate::expr::expr_value::PyExprValue;
+use crate::expr::path_format::PyPathFormat;
 use crate::expr::profile::PyExprProfile;
 use crate::expr::symbol_table::extract_symtab;
 
@@ -131,22 +132,30 @@ impl PyFormatString {
     /// `FormatString::validate_expressions(symtab, opts)`.
     /// Returns `None` on success.
     ///
-    /// The options carry the library only — the same ones `resolve`
+    /// The options carry the library and, when given, the path
+    /// format; otherwise they are the same ones `resolve`
     /// and `resolve_string` above build, since validation has to
     /// observe the values resolution will produce, including its lack
     /// of a target type and its default evaluation budgets. The crate
     /// returns a `StaticResolution` (resolved-length bound and, when
     /// fully concrete, the resolved value); this binding is pass/fail
     /// only and discards it.
-    #[pyo3(signature = (symtab, *, profile=None))]
+    ///
+    /// `path_format` is the format a literal path is read in; it
+    /// defaults to the host's, which is the format `resolve` uses.
+    #[pyo3(signature = (symtab, *, profile=None, path_format=None))]
     fn validate_expressions(
         &self,
         symtab: &Bound<'_, pyo3::PyAny>,
         profile: Option<&PyExprProfile>,
+        path_format: Option<PyPathFormat>,
     ) -> PyResult<()> {
         let st = extract_symtab(symtab)?;
         let lib = profile_for_call(profile);
-        let opts = FormatStringOptions::new().with_library(&lib);
+        let mut opts = FormatStringOptions::new().with_library(&lib);
+        if let Some(pf) = path_format {
+            opts = opts.with_path_format(pf.into());
+        }
         self.inner
             .validate_expressions(&st, &opts)
             .map(|_| ())

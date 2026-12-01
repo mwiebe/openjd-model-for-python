@@ -133,14 +133,14 @@ generic.substitute(bindings)              # ExprType("list[int]")
 ```
 
 An `ExprType` is at most 64 levels deep: each list, union or signature adds
-a level, and `unresolved[T]` is as deep as `T`. `ExprType(TypeCode, params)`,
-`ExprType.list`, `ExprType.union`, `nullable()` and `substitute()` raise
-`ExpressionError` with `Type nesting depth exceeded limit (64)` when the
-result would be deeper, and so does evaluating or type-checking an
-expression whose type would be deeper, such as 32 list comprehensions
-over an unresolved value, each the body of the next. A spec-form string is parsed to at most 10 levels of
-nesting, and a deeper one raises `ValueError` (`Type nesting depth
-exceeded`).
+a level, and `unresolved[T]` is as deep as `T`. `ExprType(TypeCode,
+params)`, `ExprType.list`, `ExprType.union`, `nullable()` and `substitute()`
+raise `ExpressionError` with `Type nesting depth exceeded limit (64)` when
+the result would be deeper, and so does evaluating or type-checking an
+expression whose type would be deeper, such as 32 list comprehensions over
+an unresolved value, each the body of the next. A spec-form string is parsed
+to at most 10 levels of nesting, and a deeper one raises `ValueError` (`Type
+nesting depth exceeded`).
 
 ### `TypeCode`
 
@@ -460,7 +460,8 @@ The worker's path format isn't known then either, so under
 `with_number(string, int)` return an unresolved value too:
 `evaluate_expression('path("/tmp")', profile=profile)` is
 `ExprValue.unresolved(ExprType("path"))`. With `HostContext.none()` a literal
-path is a POSIX path and is evaluated (openjd-rs#611).
+path is evaluated in the call's `path_format`, the host's by default
+(openjd-rs#611).
 
 **Equality and hashability.** Both `HostContext` and `ExprProfile`
 implement `__eq__` and `__hash__`.
@@ -561,6 +562,15 @@ Both methods accept the same keyword-only arguments: `values`,
 documentation for argument semantics — `ParsedExpression.evaluate` /
 `evaluate_with_metrics` differ from the top-level entry point only in
 that they reuse a single parse for many evaluations.
+
+`typecheck(*, values=None, profile=None, path_format=None)` evaluates
+the expression and discards the result. It raises `ExpressionError` for
+a type or evaluation error and returns `None` otherwise, including when
+the result is an unresolved value that depends on a symbol given as
+`ExprValue.unresolved(T)`. `path_format` is the format a literal path is
+read in, the host's by default: `parse_expression('path("/a/b").relative_to(path("/x/y"))')`
+raises `relative_to failed: '/a/b' is not relative to '/x/y'` with
+`PathFormat.POSIX`.
 
 ```python
 from openjd.expr import parse_expression
@@ -872,9 +882,10 @@ complex: `FormatString("{{ (Param.X) }}").has_complex_expressions()` is
 `True`. `expression_names()` still lists `Param.X` there, because it reads
 what the expression means rather than how it is written (openjd-rs#633).
 
-**Static validation.** ``validate_expressions(symtab, *, profile=None)``
-walks every ``{{...}}`` segment and evaluates it
-against the supplied symbol table, raising
+**Static validation.** ``validate_expressions(symtab, *, profile=None,
+path_format=None)`` walks every ``{{...}}`` segment and evaluates it
+against the supplied symbol table, reading a literal path in
+``path_format`` (the host's by default), raising
 ``FormatStringValidationError`` (a ``ValueError`` subclass) on the
 first failure. Returns ``None`` on success.
 

@@ -167,7 +167,7 @@ them while it deserializes (`DecodeValidationError` in both):
 
 * A number or boolean in a format-string field (job `name`, action
   `command` and `args`, environment `variables` values, embedded-file
-  `data`, and the others Template Schemas §7.3 types as a format
+  `data`, and the other fields Template Schemas §7.3 types as a format
   string) fails with ``'jobtemplate-2023-09' failed checks: invalid
   type: integer `123`, expected a string``; v0 says `String required`.
   Fields whose schema is a number or a numeric format string
@@ -185,6 +185,9 @@ them while it deserializes (`DecodeValidationError` in both):
 * An empty `description` fails with ``'jobtemplate-2023-09' failed
   checks: Validation error: Description should have at least 1
   character``; v0 says `String should have at least 1 character`.
+
+The `'jobtemplate-2023-09'` prefix in these messages names the template's
+schema; an environment template's say `'environment-2023-09'`.
 
 Without the `EXPR` extension, an interpolation in any format-string field
 must be a bare dotted name. `J{{ (Param.P) }}` as a job name, or
@@ -207,7 +210,8 @@ environment `variables`, embedded-file `data`, a script's `let`) reads a
 literal path in the worker's path format, which isn't known at decode, so
 `{{ "ok" if path("C:\\a").is_absolute() else fail("relative") }}` there is
 checked only at run time. A TEMPLATE-scope field, such as the job name or a
-step's `let`, reads a literal path as POSIX and evaluates it at decode, so
+step's `let`, reads a literal path as POSIX on every OS and evaluates it
+at decode, so
 `{{ bool(path("/tmp")) }}` as a job name fails (openjd-rs#611). The v0
 reference applies the same rule. One exception here: an environment
 `variables` value whose type is `noreturn`, such as `{{ bool(path("/tmp"))

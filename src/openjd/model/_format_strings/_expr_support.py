@@ -40,6 +40,7 @@ from openjd.expr import (  # type: ignore[import-not-found]
     FormatString as _RustFormatString,
     FormatStringValidationError as RustFormatStringValidationError,
     HostContext,
+    PathFormat,
     RangeExprError as RustRangeExprError,
     parse_expression,
 )
@@ -175,12 +176,22 @@ def _static_validation_profile(*, template_scope: bool = False) -> ExprProfile:
     format is not known. Genuinely unknown functions still fail.
 
     For a TEMPLATE-scope field (``template_scope=True``) it uses
-    ``HostContext.none()``: a literal path there is POSIX and is evaluated, so
-    ``bool(path("/tmp"))`` in a job name is rejected. This matches openjd-rs
-    template validation.
+    ``HostContext.none()``, and the callers read literal paths as POSIX
+    (:func:`_static_validation_path_format`): a literal path there is
+    evaluated, so ``bool(path("/tmp"))`` in a job name is rejected. This
+    matches openjd-rs template validation.
     """
     host = HostContext.none() if template_scope else HostContext.unresolved()
     return ExprProfile.current().with_host_context(host)
+
+
+def _static_validation_path_format(*, template_scope: bool) -> Any:
+    """The path format of static validation: POSIX in TEMPLATE scope, which
+    openjd-rs pins for template validation so the result doesn't depend on the
+    submitting machine's OS. In a host-scope field literal paths are
+    unresolved, so the format doesn't matter there and is left at the
+    default."""
+    return PathFormat.POSIX if template_scope else None
 
 
 def static_validate_symbol_free(expr: str, *, template_scope: bool = False) -> None:
@@ -199,7 +210,9 @@ def static_validate_symbol_free(expr: str, *, template_scope: bool = False) -> N
     """
     try:
         _RustFormatString("{{ " + expr + " }}").validate_expressions(
-            {}, profile=_static_validation_profile(template_scope=template_scope)
+            {},
+            profile=_static_validation_profile(template_scope=template_scope),
+            path_format=_static_validation_path_format(template_scope=template_scope),
         )
     except _RUST_EXPR_ERRORS as exc:
         raise _ModelExpressionError(str(exc))
@@ -264,6 +277,7 @@ def validate_typed_expression(
         parsed.typecheck(
             values=values,
             profile=_static_validation_profile(template_scope=template_scope),
+            path_format=_static_validation_path_format(template_scope=template_scope),
         )
     except _RUST_EXPR_ERRORS as exc:
         raise _ModelExpressionError(str(exc))

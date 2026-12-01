@@ -2071,3 +2071,31 @@ def test_the_most_negative_int_in_an_int_range_and_a_range_expr_value() -> None:
         "-9223372036854775808",
         "0",
     ]
+
+
+@pytest.mark.parametrize(
+    "environment,detail",
+    [
+        pytest.param(
+            {"name": "E", "description": "", "variables": {"A": "b"}},
+            "Validation error: Description should have at least 1 character",
+            id="empty description",
+        ),
+        pytest.param(
+            {"name": "E", "variables": {"A": 1}},
+            "invalid type: integer `1`, expected a string",
+            id="number in variables",
+        ),
+    ],
+)
+def test_an_environment_template_refuses_as_a_job_template_does(
+    environment: dict[str, Any], detail: str
+) -> None:
+    import openjd.model as v0
+
+    template = {"specificationVersion": "environment-2023-09", "environment": environment}
+    with pytest.raises(DecodeValidationError) as exc_info:
+        decode_environment_template(template=template)
+    assert str(exc_info.value) == f"'environment-2023-09' failed checks: {detail}"
+    with pytest.raises(v0.DecodeValidationError):
+        v0.decode_environment_template(template=template)
