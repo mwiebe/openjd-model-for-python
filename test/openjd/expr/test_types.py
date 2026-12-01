@@ -791,6 +791,21 @@ class TestExprTypeArityValidation:
         empty = ExprType(TypeCode.UNION, [])
         assert empty.type_code == TypeCode.NORETURN
 
+    def test_signature_requires_a_return_type(self) -> None:
+        # A signature's parameters are its argument types then its return
+        # type; with none it has no string form.
+        with pytest.raises(ValueError) as exc_info:
+            ExprType("signature", [])
+        assert str(exc_info.value) == (
+            "Signature requires at least one type parameter (its return type), got 0"
+        )
+
+    def test_signature_with_params_succeeds(self) -> None:
+        t = ExprType("signature", [ExprType("int"), ExprType("string")])
+        assert t == ExprType("(int) -> string")
+        assert str(t) == "(int) -> string"
+        assert str(ExprType("signature", [ExprType("int")])) == "() -> int"
+
     def test_primitive_rejects_params(self) -> None:
         # Primitives (INT, STRING, BOOL, FLOAT, PATH, RANGE_EXPR,
         # NULLTYPE) take no type parameters.

@@ -803,6 +803,19 @@ class ExprType:
     def __repr__(self) -> builtins.str: ...
     def __eq__(self, other: ExprType) -> builtins.bool: ...
     def __hash__(self) -> builtins.int: ...
+    def __copy__(self) -> ExprType:
+        r"""
+        The type itself: an `ExprType` is immutable, so a copy needs no
+        walk over its type parameters.
+        """
+
+    def __deepcopy__(self, _memo: typing.Any) -> ExprType:
+        r"""
+        The type itself, as for `__copy__`. `copy.deepcopy` calls this
+        instead of reducing the type, which would recurse through each
+        level of its type parameters.
+        """
+
     def __reduce__(
         self,
     ) -> tuple[typing.Any, tuple[builtins.str, builtins.list[ExprType]]]:
@@ -3681,6 +3694,9 @@ def _reconstruct_expr_type(code: builtins.str, params: typing.Sequence[ExprType]
     Pickle helper — rebuilds the `ExprType` that `ExprType.__reduce__`
     reduced, from its type code's name and its type parameters.
     Module-level so pickled bytes load across interpreter sessions.
+    Raises `ValueError` for the wrong number of type parameters, as
+    `ExprType(name, params)` does, except that a bare `unresolved` (no
+    parameter) is accepted.
     """
 
 def _reconstruct_serialized_symtab(json: builtins.str) -> SerializedSymbolTable:

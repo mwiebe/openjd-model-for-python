@@ -230,9 +230,18 @@ fn validate_typecode_arity(code: TypeCode, params: &[ExprType]) -> PyResult<()> 
         }
         // Zero parameters expected. Includes the simple primitives
         // (NullType, Bool, Int, Float, String, Path, RangeExpr) and
-        // the special markers (Any, NoReturn, TypeVarT*, Signature).
+        // the special markers (Any, NoReturn, TypeVarT*).
         // Union is exempt from validation — see doc comment above.
         TypeCode::Union => {}
+        // A signature's parameters are its argument types followed by its
+        // return type, so it needs at least the return type.
+        TypeCode::Signature => {
+            if n == 0 {
+                return err(
+                    "Signature requires at least one type parameter (its return type), got 0",
+                );
+            }
+        }
         _ => {
             if n != 0 {
                 return err(&format!(
@@ -424,6 +433,19 @@ impl PyExprType {
         h.finish()
     }
 
+    /// The type itself: an `ExprType` is immutable, so a copy needs no
+    /// walk over its type parameters.
+    fn __copy__(&self) -> Self {
+        self.clone()
+    }
+
+    /// The type itself, as for `__copy__`. `copy.deepcopy` calls this
+    /// instead of reducing the type, which would recurse through each
+    /// level of its type parameters.
+    fn __deepcopy__(&self, _memo: &Bound<'_, PyAny>) -> Self {
+        self.clone()
+    }
+
     /// Pickle support — reduces to the type code's name and the type
     /// parameters, which pickle the same way, so a type of any depth
     /// round-trips (the spec-form string parses at most 11 deep).
@@ -445,20 +467,26 @@ impl PyExprType {
 /// Pickle helper — rebuilds the `ExprType` that `ExprType.__reduce__`
 /// reduced, from its type code's name and its type parameters.
 /// Module-level so pickled bytes load across interpreter sessions.
+/// Raises `ValueError` for the wrong number of type parameters, as
+/// `ExprType(name, params)` does, except that a bare `unresolved` (no
+/// parameter) is accepted.
 #[cfg_attr(
     feature = "stub-gen",
     gen_stub_pyfunction(module = "openjd._openjd_rs")
 )]
 #[pyfunction]
 pub(crate) fn _reconstruct_expr_type(code: &str, params: Vec<PyExprType>) -> PyResult<PyExprType> {
-    // `ExprType::new` without the arity check of `ExprType(...)`, so every
-    // value the bindings return round-trips, a bare `unresolved` included.
-    // It normalizes as the original's constructor did, which leaves an
-    // already-normalized type unchanged.
-    let inner = ExprType::new(
-        str_to_typecode(code)?,
-        params.into_iter().map(|p| p.inner).collect(),
-    )
-    .map_err(expr_err_to_py)?;
+    // The arity check of `ExprType(...)`, so a hand-made pickle cannot
+    // build a type with no string form, such as a signature with no return
+    // type. A bare `unresolved` (no parameter) is exempt: openjd-expr builds
+    // and displays one, and reads it as `unresolved[any]`.
+    // `ExprType::new` normalizes as the original's constructor did, which
+    // leaves an already-normalized type unchanged.
+    let code = str_to_typecode(code)?;
+    let params: Vec<ExprType> = params.into_iter().map(|p| p.inner).collect();
+    if !(code == TypeCode::Unresolved && params.is_empty()) {
+        validate_typecode_arity(code, &params)?;
+    }
+    let inner = ExprType::new(code, params).map_err(expr_err_to_py)?;
     Ok(PyExprType { inner })
 }

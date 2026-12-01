@@ -133,6 +133,18 @@ bindings = generic.match_type(concrete)   # {TypeCode.TYPEVAR_T: ExprType("int")
 generic.substitute(bindings)              # ExprType("list[int]")
 ```
 
+`ExprType(TypeCode, params)` and `ExprType(name, params)` check the number
+of type parameters and raise `ValueError` on a mismatch: `list` and
+`unresolved` take exactly one (`List requires exactly one type parameter,
+got 0`), a signature (`"signature"`, whose parameters are its argument
+types followed by its return type, the type `ExprType("(int) -> string")`
+has) takes at least one (`Signature requires at least one type parameter
+(its return type), got 0`), a union takes any number, and every other type
+takes none (`Int does not accept type parameters, got 1`).
+
+An `ExprType` is immutable, so `copy.copy` and `copy.deepcopy` return it
+without walking its type parameters, at any depth.
+
 An `ExprType` is at most 64 levels deep: each list, union or signature adds
 a level, and `unresolved[T]` is as deep as `T`. `ExprType(TypeCode,
 params)`, `ExprType.list`, `ExprType.union`, `nullable()` and `substitute()`
@@ -1110,7 +1122,7 @@ original.
 | ``PathFormat`` | variant name (``POSIX`` / ``WINDOWS`` / ``URI``) |
 | ``TypeCode`` | variant name (``INT``, ``LIST``, ``RANGE_EXPR``, …) |
 | ``ExprRevision`` | variant name (e.g. ``V2026_02``) |
-| ``ExprType`` | type code name and type parameters (``_reconstruct_expr_type``), so every depth up to 64 round-trips; a pickle of the spec-form string ``str(t)`` also loads |
+| ``ExprType`` | type code name and type parameters (``_reconstruct_expr_type``), so every depth up to 64 round-trips; a pickle of the spec-form string ``str(t)`` also loads. ``_reconstruct_expr_type`` checks the number of type parameters as ``ExprType(name, params)`` does, raising ``ValueError``, except that it accepts a bare ``unresolved`` (no parameter) |
 | ``ExprValue`` | constructor arguments (``item``, ``type`` as an ``ExprType``, ``path_format``), so every type depth round-trips; an unresolved value through ``ExprValue.unresolved(constraint)`` with the constraint's ``ExprType``. A pickle with a type string also loads |
 | ``RangeExpr`` | spec-form string (``str(r)``) |
 | ``FormatString`` | raw input string (``fs.raw()``) |

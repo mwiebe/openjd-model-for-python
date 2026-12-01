@@ -16,6 +16,9 @@ recommendation #6.
 
 import copy
 import pickle
+import sys
+from types import FrameType
+from typing import Optional
 
 import pytest
 
@@ -235,6 +238,97 @@ def test_expr_type_loads_a_spec_form_string_pickle():
     """A pickle that reduces through the spec-form string still loads."""
     loaded = pickle.loads(pickle.dumps(_SpecFormStringReduction("list[int | string]")))
     assert loaded == ExprType("list[int | string]")
+
+
+def _frame_depth() -> int:
+    frame: Optional[FrameType] = sys._getframe()
+    depth = 0
+    while frame is not None:
+        depth += 1
+        frame = frame.f_back
+    return depth
+
+
+@pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy], ids=["copy", "deepcopy"])
+def test_expr_type_copies_without_recursing(copier):
+    """``copy.copy`` and ``copy.deepcopy`` of an ``ExprType`` return the type
+    without walking its type parameters, so a 64-deep type copies with only a
+    few frames to spare."""
+    t = _nested_list_type(64)
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(_frame_depth() + 20)
+    try:
+        copied = copier(t)
+    finally:
+        sys.setrecursionlimit(limit)
+    assert copied == t
+    assert type(copied) is ExprType
+    assert str(copied) == "list[" * 63 + "int" + "]" * 63
+
+
+def test_expr_value_with_deep_type_deep_copies_without_recursing():
+    """An ``ExprValue`` reduces through its ``ExprType``, which deep-copies
+    as itself, so a deep type adds no frames."""
+    v = ExprValue.unresolved(_nested_list_type(64))
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(_frame_depth() + 40)
+    try:
+        copied = copy.deepcopy(v)
+    finally:
+        sys.setrecursionlimit(limit)
+    assert copied.type == v.type
+
+
+def test_signature_expr_type_round_trip():
+    """A signature type reduces to ``signature`` and its argument and return
+    types, and loads back."""
+    t = ExprType("(int, string) -> path")
+    helper, args = t.__reduce__()
+    assert args == ("signature", [ExprType("int"), ExprType("string"), ExprType("path")])
+    loaded = pickle.loads(pickle.dumps(t))
+    assert loaded == t
+    assert str(loaded) == "(int, string) -> path"
+
+
+@pytest.mark.parametrize(
+    "args, message",
+    [
+        (
+            ("signature", []),
+            "Signature requires at least one type parameter (its return type), got 0",
+        ),
+        (("list", []), "List requires exactly one type parameter, got 0"),
+        (
+            ("unresolved", [ExprType("int"), ExprType("string")]),
+            "Unresolved requires exactly one type parameter, got 2",
+        ),
+        (("int", [ExprType("int")]), "Int does not accept type parameters, got 1"),
+    ],
+)
+def test_reconstruct_expr_type_checks_arity(args, message):
+    """The pickle helper refuses the shapes ``ExprType(...)`` refuses, so a
+    hand-made pickle can't build a type with no string form."""
+    from openjd._openjd_rs import _reconstruct_expr_type  # type: ignore[attr-defined]
+
+    with pytest.raises(ValueError) as exc_info:
+        _reconstruct_expr_type(*args)
+    assert str(exc_info.value) == message
+
+
+def test_reconstruct_expr_type_accepts_bare_unresolved():
+    """The helper accepts a bare ``unresolved`` (no type parameter), which
+    ``ExprType(...)`` refuses, and the result has a string form and
+    round-trips. ``ExprType("unresolved")`` is ``unresolved[any]``."""
+    from openjd._openjd_rs import _reconstruct_expr_type  # type: ignore[attr-defined]
+
+    bare = _reconstruct_expr_type("unresolved", [])
+    assert bare.type_code == TypeCode.UNRESOLVED
+    assert bare.type_params == []
+    assert str(bare) == "unresolved"
+    assert repr(bare) == 'ExprType("unresolved")'
+    assert bare.__reduce__()[1] == ("unresolved", [])
+    assert pickle.loads(pickle.dumps(bare)) == bare
+    assert ExprType("unresolved").__reduce__()[1] == ("unresolved", [ExprType("any")])
 
 
 def test_expr_type_reduces_to_its_code_and_params():
