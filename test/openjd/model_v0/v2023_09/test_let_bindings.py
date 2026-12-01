@@ -222,6 +222,46 @@ class TestHostContextScope:
     def test_apply_path_mapping_in_task_arg_ok(self):
         _decode(_job([{"name": "S", "script": _onrun("{{ apply_path_mapping('/x') }}")}]))
 
+    # A TEMPLATE-scope field has no host context: a literal path there is POSIX
+    # and is evaluated when the template is checked. A host-scope field reads a
+    # literal path in the worker's format, which is not known yet, so the same
+    # expression is checked only at run time (openjd-rs#611).
+    @pytest.mark.parametrize(
+        "expr,message",
+        [
+            pytest.param('bool(path("/tmp"))', "Cannot convert path to bool", id="bool of a path"),
+            pytest.param(
+                'path("/a/b").relative_to(path("/x/y"))',
+                "relative_to failed: '/a/b' is not relative to '/x/y'",
+                id="relative_to",
+            ),
+            pytest.param(
+                'path("/out/file_%099d.exr").with_number(1)',
+                "with_number: padding width 99 exceeds maximum of 32",
+                id="with_number padding",
+            ),
+        ],
+    )
+    def test_literal_path_in_job_name_is_evaluated(self, expr, message):
+        template = _job([{"name": "S", "script": _onrun("hi")}]) | {"name": "{{ " + expr + " }}"}
+        with pytest.raises(DecodeValidationError, match=message):
+            _decode(template)
+
+    @pytest.mark.parametrize(
+        "expr",
+        [
+            pytest.param('bool(path("/tmp"))', id="bool of a path"),
+            pytest.param('"ok" if path("C:\\\\a").is_absolute() else fail("rel")', id="windows"),
+        ],
+    )
+    def test_literal_path_in_task_arg_is_checked_at_run_time(self, expr):
+        _decode(_job([{"name": "S", "script": _onrun("{{ " + expr + " }}")}]))
+
+    def test_literal_path_in_a_template_scope_let_is_evaluated(self):
+        template = _job([{"name": "S", "let": ['x = bool(path("/tmp"))'], "script": _onrun("hi")}])
+        with pytest.raises(DecodeValidationError, match="Cannot convert path to bool"):
+            _decode(template)
+
 
 class TestSymbolTyping:
     def test_path_method_access(self):

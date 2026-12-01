@@ -29,12 +29,8 @@
 //! | `PathTaskParameter` | `list[str]` | (absent) |
 //! | `ChunkIntTaskParameter` | `list[int] \| RangeExpr` | `TaskChunksDefinition` |
 //!
-//! `IntTaskParameter` does *not* carry `chunks` even though the
-//! underlying Rust struct has `chunks: Option<ResolvedChunks>`,
-//! because no resolver path ever produces `Some(_)` on the `Int`
-//! variant — chunks are exclusively a `ChunkInt` concern. Mirroring
-//! the runtime *behaviour* is more useful than mirroring the
-//! struct field declaration.
+//! Only `ChunkIntTaskParameter` carries `chunks`, as only the Rust
+//! `TaskParameter::ChunkInt` variant does.
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
@@ -535,19 +531,10 @@ pub(crate) fn task_parameter_to_py<'py>(
 ) -> PyResult<Bound<'py, PyAny>> {
     use pyo3::IntoPyObjectExt;
     match tp {
-        TaskParameter::Int { range, chunks: _ } => {
-            // The runtime crate carries `Option<ResolvedChunks>` on
-            // the `Int` variant, but no resolver path ever populates
-            // it (only `ChunkInt` does). The Python binding mirrors
-            // the runtime *behaviour*: `IntTaskParameter` has no
-            // chunks field at all. If a future code path produces
-            // `Some(_)` here it should construct `ChunkInt` instead;
-            // until then the field is silently ignored.
-            PyIntTaskParameter {
-                range: range.clone(),
-            }
-            .into_bound_py_any(py)
+        TaskParameter::Int { range } => PyIntTaskParameter {
+            range: range.clone(),
         }
+        .into_bound_py_any(py),
         // `Float64` carries the spelling a `<floatstring>` range element was
         // written with (§7.5). It reaches a command line through
         // `TaskParameterValue`, which renders it verbatim; this getter is the

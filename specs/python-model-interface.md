@@ -161,6 +161,26 @@ The `ModelProfile` type is used as an *output* of decoding (via
 It is not an input to `decode_*_template` itself — that function takes
 a flat list of strings, mirroring the Rust crate.
 
+Some templates the v0 reference refuses are refused here with a
+different message and no field path, because the Rust decoder reports
+them while it deserializes (`DecodeValidationError` in both):
+
+* A number or boolean in a format-string field (job `name`, action
+  `command` and `args`, environment `variables` values, embedded-file
+  `data`, and the others Template Schemas §7.3 types as a format
+  string) fails with ``'jobtemplate-2023-09' failed checks: invalid
+  type: integer `123`, expected a string``; v0 says `String required`.
+  The numeric fields (`timeout`, `notifyPeriodInSeconds`, amount `min`
+  and `max`) still take a number.
+* An empty `description` fails with ``'jobtemplate-2023-09' failed
+  checks: Validation error: Description should have at least 1
+  character``; v0 says `String should have at least 1 character`.
+
+Without the `EXPR` extension, an interpolation must be a bare dotted
+name. `J{{ (Param.P) }}` raises `ModelValidationError` with `complex
+expressions require the EXPR extension.` at the field's path, where v0
+raises `DecodeValidationError` (a parse error on the `(`).
+
 #### `decode_job_template_str`
 
 Decode directly from a YAML or JSON string — no intermediate dict.
@@ -284,7 +304,10 @@ joined to it. `allow_job_template_dir_walk_up=True` lifts both conditions: an
 absolute default is returned as written, and a relative one may escape
 `job_template_dir` with `..`. A relative submitted
 value is joined to `current_working_dir`. Joined values are lexically
-normalized; an absolute submitted value is returned as written. A default's
+normalized as `posixpath.normpath` or `ntpath.normpath` normalizes them,
+so with a relative `current_working_dir` a `..` with nothing before it to
+cancel is kept (`../x` stays `../x`) and an empty result is `.`; an
+absolute submitted value is returned as written. A default's
 constraints are checked against the joined value. URI values are refused. Violations raise `DecodeValidationError` (openjd-rs#421).
 
 A FLOAT given as a number, as a default, a `LIST[FLOAT]` item or a
@@ -755,9 +778,11 @@ F.range                                 # list[int] | RangeExpr  (INT only)
 | `PathTaskParameter` | `TaskParameterType.PATH` | `list[str]` |
 
 None of these four carry a `chunks` field — only `ChunkIntTaskParameter`
-does. (The underlying Rust struct has `chunks: Option<ResolvedChunks>`
-on the `Int` variant for shape reasons, but no resolver path ever
-populates it; the binding mirrors the runtime *behaviour*.)
+does, as only the Rust `TaskParameter::ChunkInt` variant does.
+`StepParameterSpace(taskParameterDefinitions=...)` raises `ValueError`
+(``an `int` task parameter cannot have `chunks`; a chunked parameter is
+`chunkInt` (CHUNK[INT])``) for an `INT` definition with a `chunks` value
+other than `None`.
 
 `FloatTaskParameter.range` is numeric, so it does not show the decimal
 places a `<floatstring>` range element was written with. A range element
@@ -1292,6 +1317,19 @@ Because `IndexError` also means "past the end" in v1, the two conditions
 are told apart by the message rather than the type — the adaptive refusal
 says `Items cannot be retrieved by index because the parameter space uses
 adaptive chunking.` where a real overrun says `index out of range`.
+
+A space can have at most one `CHUNK[INT]` parameter. A template with two
+fails to decode, so `create_job` never produces such a space. For a space
+built directly with two, the constructor raises `DecodeValidationError`
+(`Task parameters 'A' and 'B' are both CHUNK[INT]: only one CHUNK[INT]
+parameter is allowed per step.`).
+
+Chunks come in the reference's order and sizes. An adaptive `CHUNK[INT]`
+parameter iterates innermost in every product, including one written in
+an explicit `combination` such as `B * P`. Static `NONCONTIGUOUS`
+chunking spreads the values left over across the chunks as v0's
+`divide_chunk_sizes` does: 10 values at 3 per chunk are chunks of 3, 2,
+3 and 2 values.
 
 ### `StepDependencyGraph`
 

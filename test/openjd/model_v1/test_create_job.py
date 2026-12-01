@@ -2,6 +2,7 @@
 
 import json
 import os
+import posixpath
 import sys
 import tempfile
 import pytest
@@ -2784,6 +2785,45 @@ class TestSubmittedPathNormalization:
             "/abs/c.exr",
             "/tmp/up",
         ]
+
+    @pytest.mark.parametrize(
+        "value,expected",
+        [
+            pytest.param(".", "rel/dir", id="dot"),
+            pytest.param("sub/..", "rel/dir", id="dot dot cancels"),
+            pytest.param("../x", "rel/x", id="one level up"),
+            pytest.param("../../../x", "../x", id="walks past the working directory"),
+        ],
+    )
+    def test_a_relative_working_directory_normalizes_as_normpath(
+        self, value: str, expected: str
+    ) -> None:
+        """With a relative working directory, a ``..`` with nothing before it to
+        cancel is kept, as ``posixpath.normpath`` keeps it (openjd-rs#633). v0
+        joins without normalizing, and ``normpath`` of its value is the same."""
+        import openjd.model as v0
+
+        definitions = [{"name": "P", "type": "PATH"}]
+        template = {
+            "specificationVersion": "jobtemplate-2023-09",
+            "name": "T",
+            "parameterDefinitions": definitions,
+            "steps": [{"name": "S", "script": {"actions": {"onRun": {"command": "echo"}}}}],
+        }
+        out = preprocess_job_parameters(
+            job_template=decode_job_template(template=template),
+            job_parameter_values={"P": value},
+            job_template_dir=Path("/a/job1"),
+            current_working_dir=Path("rel/dir"),
+        )
+        assert out["P"].value == expected
+        out0 = v0.preprocess_job_parameters(
+            job_template=v0.decode_job_template(template=template),
+            job_parameter_values={"P": value},
+            job_template_dir=Path("/a/job1"),
+            current_working_dir=Path("rel/dir"),
+        )
+        assert posixpath.normpath(out0["P"].value) == expected
 
     def test_a_submitted_uri_element_is_rejected(self) -> None:
         with pytest.raises(DecodeValidationError) as excinfo:

@@ -2,7 +2,7 @@
 
 import pytest
 
-from openjd.expr import ExprValue, ExprType, TypeCode
+from openjd.expr import ExprValue, ExprType, ExpressionError, TypeCode
 from openjd.expr import PathFormat
 
 BOOL = ExprType("bool")
@@ -804,3 +804,61 @@ class TestExprTypeArityValidation:
         ):
             with pytest.raises(ValueError, match="does not accept type parameters"):
                 ExprType(tc, [ExprType("int")])
+
+
+class TestExprTypeDepthLimit:
+    """An ``ExprType`` is at most 64 levels deep; building a deeper one raises
+    ``ExpressionError`` (openjd-expr ``MAX_TYPE_DEPTH``)."""
+
+    _MESSAGE = "Type nesting depth exceeded limit (64)"
+
+    @staticmethod
+    def _deepest() -> ExprType:
+        """``list[...[int]...]`` 64 levels deep: ``int`` is one level and each
+        list adds one."""
+        t = ExprType("int")
+        for _ in range(63):
+            t = ExprType.list(t)
+        return t
+
+    def test_the_deepest_type_builds(self) -> None:
+        t = self._deepest()
+        assert str(t) == "list[" * 63 + "int" + "]" * 63
+
+    def test_list_past_the_limit_raises(self) -> None:
+        with pytest.raises(ExpressionError) as exc_info:
+            ExprType.list(self._deepest())
+        assert str(exc_info.value) == self._MESSAGE
+
+    def test_typecode_constructor_past_the_limit_raises(self) -> None:
+        with pytest.raises(ExpressionError) as exc_info:
+            ExprType(TypeCode.LIST, [self._deepest()])
+        assert str(exc_info.value) == self._MESSAGE
+
+    def test_union_and_nullable_past_the_limit_raise(self) -> None:
+        deepest = self._deepest()
+        with pytest.raises(ExpressionError) as exc_info:
+            deepest.nullable()
+        assert str(exc_info.value) == self._MESSAGE
+        with pytest.raises(ExpressionError) as exc_info:
+            ExprType.union([deepest, ExprType("string")])
+        assert str(exc_info.value) == self._MESSAGE
+
+    def test_substitute_past_the_limit_raises(self) -> None:
+        generic = ExprType(TypeCode.LIST, [ExprType("T")])
+        with pytest.raises(ExpressionError) as exc_info:
+            generic.substitute({TypeCode.TYPEVAR_T: self._deepest()})
+        assert str(exc_info.value) == self._MESSAGE
+
+    def test_unresolved_adds_no_level(self) -> None:
+        """``unresolved[T]`` is as deep as ``T``, so wrapping the deepest type
+        in it still builds."""
+        t = ExprType(TypeCode.UNRESOLVED, [self._deepest()])
+        assert t.type_code == TypeCode.UNRESOLVED
+
+    def test_a_string_nests_at_most_10_levels(self) -> None:
+        ten = "list[" * 10 + "int" + "]" * 10
+        assert str(ExprType(ten)) == ten
+        with pytest.raises(ValueError) as exc_info:
+            ExprType("list[" + ten + "]")
+        assert str(exc_info.value) == "Type nesting depth exceeded"

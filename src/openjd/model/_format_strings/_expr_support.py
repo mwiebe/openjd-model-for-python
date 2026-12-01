@@ -164,17 +164,26 @@ def parse_expr_or_raise(expr: str) -> Any:
         raise _ModelExpressionError(str(exc))
 
 
-def _static_validation_profile() -> ExprProfile:
+def _static_validation_profile(*, template_scope: bool = False) -> ExprProfile:
     """Profile for static (parse-time) expression validation.
 
-    Uses ``HostContext.unresolved()`` so host-context-gated functions such as
-    ``apply_path_mapping`` resolve to unresolved values (valid) rather than
-    raising "Unknown function", while genuinely unknown functions still fail.
+    For a host-scope field (SESSION or TASK) it uses ``HostContext.unresolved()``,
+    which stands in for the worker's host state: host-context functions such
+    as ``apply_path_mapping`` return unresolved values rather than raising
+    "Unknown function", and so does every function that reads a literal string
+    as a path (``path``, ``with_number(string, int)``), since the worker's path
+    format is not known. Genuinely unknown functions still fail.
+
+    For a TEMPLATE-scope field (``template_scope=True``) it uses
+    ``HostContext.none()``: a literal path there is POSIX and is evaluated, so
+    ``bool(path("/tmp"))`` in a job name is rejected. This matches openjd-rs
+    template validation.
     """
-    return ExprProfile.current().with_host_context(HostContext.unresolved())
+    host = HostContext.none() if template_scope else HostContext.unresolved()
+    return ExprProfile.current().with_host_context(host)
 
 
-def static_validate_symbol_free(expr: str) -> None:
+def static_validate_symbol_free(expr: str, *, template_scope: bool = False) -> None:
     """Statically validate an expression that references no free symbols.
 
     Catches literal/semantic errors that the Rust engine only raises at
@@ -184,10 +193,13 @@ def static_validate_symbol_free(expr: str) -> None:
     with no symbols there is no risk of a wrong placeholder type causing a
     false rejection. Symbol-referencing expressions are validated once their
     symbol types are known (RFC 0007 parameter types — follow-up).
+
+    ``template_scope`` selects the TEMPLATE-scope profile; see
+    :func:`_static_validation_profile`.
     """
     try:
         _RustFormatString("{{ " + expr + " }}").validate_expressions(
-            {}, profile=_static_validation_profile()
+            {}, profile=_static_validation_profile(template_scope=template_scope)
         )
     except _RUST_EXPR_ERRORS as exc:
         raise _ModelExpressionError(str(exc))
@@ -225,14 +237,17 @@ def longest_defined_prefix(name: str, defined: set) -> Optional[str]:
     return None
 
 
-def validate_typed_expression(parsed: Any, *, typed_symbols: dict[str, str]) -> None:
+def validate_typed_expression(
+    parsed: Any, *, typed_symbols: dict[str, str], template_scope: bool = False
+) -> None:
     """Statically validate a parsed expression against symbols of known EXPR
     type (provided as ``{dotted_name: expr_type_string}``). Catches type
     mismatches and invalid method/property access. Raises the model's
     ``ExpressionError`` on failure.
 
     Symbols are supplied as ``ExprValue.unresolved(<type>)`` placeholders so the
-    engine type-checks without concrete values.
+    engine type-checks without concrete values. ``template_scope`` selects the
+    TEMPLATE-scope profile; see :func:`_static_validation_profile`.
     """
     values: dict[str, Any] = {}
     for dotted, type_str in typed_symbols.items():
@@ -248,7 +263,7 @@ def validate_typed_expression(parsed: Any, *, typed_symbols: dict[str, str]) -> 
         # (no "cannot extract value from unresolved" boundary error to sniff for).
         parsed.typecheck(
             values=values,
-            profile=ExprProfile.current().with_host_context(HostContext.unresolved()),
+            profile=_static_validation_profile(template_scope=template_scope),
         )
     except _RUST_EXPR_ERRORS as exc:
         raise _ModelExpressionError(str(exc))

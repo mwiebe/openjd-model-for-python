@@ -14,11 +14,8 @@ runtime enum 1:1:
 * ``ChunkIntTaskParameter`` — ``range: list[int] | RangeExpr``,
   ``chunks: TaskChunksDefinition``
 
-``IntTaskParameter`` deliberately does NOT carry a ``chunks`` field
-even though the underlying Rust struct has
-``chunks: Option<ResolvedChunks>`` — no resolver path ever produces
-``Some(_)`` on the ``Int`` variant; chunks are exclusively a
-``ChunkInt`` concern.
+Only ``ChunkIntTaskParameter`` carries a ``chunks`` field, as only the
+Rust ``TaskParameter::ChunkInt`` variant does.
 
 See ``reports/model-bindings-quality-evaluation-report.md`` Rec #6.
 """
@@ -115,9 +112,8 @@ class TestIntTaskParameter:
         assert str(b.range) == "1-10"
 
     def test_no_chunks_attribute(self) -> None:
-        """``IntTaskParameter`` deliberately omits the ``chunks``
-        attribute — the Rust enum field always carries
-        ``Option::None`` for this variant."""
+        """``IntTaskParameter`` has no ``chunks`` attribute, as the Rust
+        ``TaskParameter::Int`` variant has no chunks."""
         a = IntTaskParameter(range=[1])
         assert not hasattr(a, "chunks")
 

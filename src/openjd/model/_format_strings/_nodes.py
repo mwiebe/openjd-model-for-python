@@ -17,7 +17,7 @@ class Node(ABC):
 
     @abstractmethod
     def validate_symbol_refs(
-        self, *, symbols: set[str], symbol_types: Any = None
+        self, *, symbols: set[str], symbol_types: Any = None, template_scope: bool = False
     ) -> None:  # pragma: no cover
         """Verifies that the expression rooted at this node is valid
         given the definitions of symbols in a symbol table.
@@ -31,6 +31,9 @@ class Node(ABC):
 
         Args:
             symbols (set[str]): The names of symbols visible to this expression.
+            symbol_types: Optional mapping of symbol name -> EXPR type string.
+            template_scope (bool): Whether the expression is in a TEMPLATE-scope
+                field, which has no host context.
         """
         pass
 
@@ -112,7 +115,9 @@ class FullNameNode(Node):
 
     name: str
 
-    def validate_symbol_refs(self, *, symbols: set[str], symbol_types: Any = None) -> None:
+    def validate_symbol_refs(
+        self, *, symbols: set[str], symbol_types: Any = None, template_scope: bool = False
+    ) -> None:
         if self.name not in symbols:
             raise _missing_symbol_error(self.name, symbols)
 
@@ -163,8 +168,18 @@ class ExprNode(Node):
         excluded by the engine."""
         return set(self._parsed.accessed_symbols)
 
-    def validate_symbol_refs(self, *, symbols: set[str], symbol_types: Any = None) -> None:
+    def validate_symbol_refs(
+        self, *, symbols: set[str], symbol_types: Any = None, template_scope: bool = False
+    ) -> None:
         accessed = set(self._parsed.accessed_symbols)
+
+        # The constructor checked a symbol-free expression as a host-scope one.
+        # A TEMPLATE-scope field has no host context, so a literal path there is
+        # POSIX and is evaluated: check it again that way.
+        if template_scope and not accessed:
+            from ._expr_support import static_validate_symbol_free
+
+            static_validate_symbol_free(self.expr, template_scope=True)
 
         # Typed validation: if every accessed symbol resolves to a defined
         # symbol prefix whose EXPR type is known (e.g. job parameters), validate
@@ -189,7 +204,9 @@ class ExprNode(Node):
                 prefix_types[prefix] = symbol_types[prefix]
             if fully_typed:
                 # Raises model ExpressionError on a type/method error.
-                validate_typed_expression(self._parsed, typed_symbols=prefix_types)
+                validate_typed_expression(
+                    self._parsed, typed_symbols=prefix_types, template_scope=template_scope
+                )
                 self._check_comprehension_shadowing(symbols)
                 return
 

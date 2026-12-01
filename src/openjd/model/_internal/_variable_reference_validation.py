@@ -556,32 +556,40 @@ def _check_format_string(
     symbol_types = symbols.types or None
     for expr in f_value.expressions:
         if expr.expression:
+            # Host-context functions (e.g. apply_path_mapping) are only available
+            # at runtime, not at submission/template-resolution time (RFC 0005).
+            host_fns = (
+                expr.expression.called_functions & _HOST_CONTEXT_FUNCTIONS
+                if current_scope == ResolutionScope.TEMPLATE
+                else set()
+            )
             try:
+                # A TEMPLATE-scope expression is checked without host context,
+                # unless it calls a host-context function: that is reported once,
+                # below, rather than again as an unknown function.
                 expr.expression.validate_symbol_refs(
-                    symbols=scoped_symbols, symbol_types=symbol_types
+                    symbols=scoped_symbols,
+                    symbol_types=symbol_types,
+                    template_scope=current_scope == ResolutionScope.TEMPLATE and not host_fns,
                 )
             except ValueError as exc:
                 errors.append(
                     InitErrorDetails(type="value_error", loc=loc, ctx={"error": exc}, input=value)
                 )
-            # Host-context functions (e.g. apply_path_mapping) are only available
-            # at runtime, not at submission/template-resolution time (RFC 0005).
-            if current_scope == ResolutionScope.TEMPLATE:
-                host_fns = expr.expression.called_functions & _HOST_CONTEXT_FUNCTIONS
-                if host_fns:
-                    errors.append(
-                        InitErrorDetails(
-                            type="value_error",
-                            loc=loc,
-                            ctx={
-                                "error": ValueError(
-                                    f"The function {sorted(host_fns)[0]!r} is only available "
-                                    "at runtime (host context), not at submission time."
-                                )
-                            },
-                            input=value,
-                        )
+            if host_fns:
+                errors.append(
+                    InitErrorDetails(
+                        type="value_error",
+                        loc=loc,
+                        ctx={
+                            "error": ValueError(
+                                f"The function {sorted(host_fns)[0]!r} is only available "
+                                "at runtime (host context), not at submission time."
+                            )
+                        },
+                        input=value,
                     )
+                )
     return errors
 
 
@@ -700,7 +708,12 @@ def _validate_let_bindings(
             accumulated.add(name)
             continue
         try:
-            node.validate_symbol_refs(symbols=accumulated, symbol_types=accumulated_types or None)
+            node.validate_symbol_refs(
+                symbols=accumulated,
+                symbol_types=accumulated_types or None,
+                template_scope=current_scope == ResolutionScope.TEMPLATE
+                and not (node.called_functions & _HOST_CONTEXT_FUNCTIONS),
+            )
         except ValueError as exc:
             errors.append(
                 InitErrorDetails(

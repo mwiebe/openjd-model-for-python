@@ -7,6 +7,7 @@ use pyo3::types::PyType;
 use pyo3_stub_gen::derive::*;
 use std::collections::HashMap;
 
+use crate::expr::errors::expr_err_to_py;
 use openjd_expr::types::{ExprType, TypeCode};
 
 // ── PyTypeCode enum ──
@@ -235,6 +236,11 @@ pub(crate) struct PyExprType {
 #[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
 #[pymethods]
 impl PyExprType {
+    /// A type from its spec-form string, or from a `TypeCode` and its type
+    /// parameters. Raises `ValueError` for a string that doesn't parse
+    /// (including one nested more than 10 levels) or the wrong number of
+    /// parameters, and `ExpressionError` when a `TypeCode` form would be
+    /// deeper than 64 levels.
     #[new]
     #[pyo3(signature = (arg, params=None))]
     fn new(arg: &Bound<'_, pyo3::PyAny>, params: Option<Vec<PyExprType>>) -> PyResult<Self> {
@@ -248,7 +254,7 @@ impl PyExprType {
                 .collect();
             validate_typecode_arity(code, &rust_params)?;
             return Ok(PyExprType {
-                inner: ExprType::new(code, rust_params),
+                inner: ExprType::new(code, rust_params).map_err(expr_err_to_py)?,
             });
         }
         // String form
@@ -259,7 +265,7 @@ impl PyExprType {
                 let rust_params: Vec<ExprType> = p.iter().map(|p| p.inner.clone()).collect();
                 validate_typecode_arity(code, &rust_params)?;
                 return Ok(PyExprType {
-                    inner: ExprType::new(code, rust_params),
+                    inner: ExprType::new(code, rust_params).map_err(expr_err_to_py)?,
                 });
             }
             // Single-arg string form: ExprType("list[int]")
@@ -272,24 +278,32 @@ impl PyExprType {
         ))
     }
 
+    /// The type `list[elem]`. Raises `ExpressionError` when the result would
+    /// be deeper than 64 levels.
     #[staticmethod]
-    fn list(elem: &PyExprType) -> Self {
-        PyExprType {
-            inner: ExprType::list(elem.inner.clone()),
-        }
+    fn list(elem: &PyExprType) -> PyResult<Self> {
+        Ok(PyExprType {
+            inner: ExprType::list(elem.inner.clone()).map_err(expr_err_to_py)?,
+        })
     }
 
+    /// The normalized union of `types`. Raises `ExpressionError` when the
+    /// result would be deeper than 64 levels.
     #[staticmethod]
-    fn union(types: Vec<PyExprType>) -> Self {
-        PyExprType {
-            inner: ExprType::union(types.into_iter().map(|t| t.inner).collect()),
-        }
+    fn union(types: Vec<PyExprType>) -> PyResult<Self> {
+        Ok(PyExprType {
+            inner: ExprType::union(types.into_iter().map(|t| t.inner).collect())
+                .map_err(expr_err_to_py)?,
+        })
     }
 
-    fn nullable(&self) -> Self {
-        PyExprType {
-            inner: ExprType::union(vec![self.inner.clone(), ExprType::NULLTYPE]),
-        }
+    /// This type or `nulltype`. Raises `ExpressionError` when the result
+    /// would be deeper than 64 levels.
+    fn nullable(&self) -> PyResult<Self> {
+        Ok(PyExprType {
+            inner: ExprType::union(vec![self.inner.clone(), ExprType::NULLTYPE])
+                .map_err(expr_err_to_py)?,
+        })
     }
 
     fn is_nullable(&self) -> bool {
@@ -343,6 +357,8 @@ impl PyExprType {
         }
     }
 
+    /// This type with each type variable in `bindings` replaced. Raises
+    /// `ExpressionError` when the result would be deeper than 64 levels.
     fn substitute(&self, bindings: &Bound<'_, pyo3::types::PyDict>) -> PyResult<PyExprType> {
         let mut rust_bindings: HashMap<TypeCode, ExprType> = HashMap::new();
         for (k, v) in bindings.iter() {
@@ -351,7 +367,10 @@ impl PyExprType {
             rust_bindings.insert(tc.into(), et.inner);
         }
         Ok(PyExprType {
-            inner: self.inner.substitute(&rust_bindings),
+            inner: self
+                .inner
+                .substitute(&rust_bindings)
+                .map_err(expr_err_to_py)?,
         })
     }
 

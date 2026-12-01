@@ -1696,3 +1696,109 @@ class TestComprehensionShadowingInStepScripts:
             }
         )
         assert decoded.steps[0].name == "S"
+
+
+def _job_template(**fields: Any) -> dict[str, Any]:
+    template: dict[str, Any] = {
+        "specificationVersion": "jobtemplate-2023-09",
+        "name": "J",
+        "steps": [{"name": "S", "script": {"actions": {"onRun": {"command": "echo"}}}}],
+    }
+    template.update(fields)
+    return template
+
+
+def _step_action(**action: Any) -> list[dict[str, Any]]:
+    return [{"name": "S", "script": {"actions": {"onRun": {"command": "echo", **action}}}}]
+
+
+class TestFormatStringFieldsTakeOnlyStrings:
+    """A number or boolean in a format-string field is refused (openjd-rs#633),
+    as the v0 reference refuses it. The Rust decoder reports it while it
+    deserializes, so the message is serde's and names no field."""
+
+    @pytest.mark.parametrize(
+        "fields,found",
+        [
+            pytest.param({"name": 123}, "integer `123`", id="job name int"),
+            pytest.param({"steps": _step_action(args=[5])}, "integer `5`", id="args int"),
+            pytest.param(
+                {"steps": _step_action(args=[1.5])}, "floating point `1.5`", id="args float"
+            ),
+            pytest.param(
+                {
+                    "jobEnvironments": [
+                        {"name": "E", "variables": {"V": True}},
+                    ]
+                },
+                "boolean `true`",
+                id="env variable bool",
+            ),
+        ],
+    )
+    def test_a_non_string_is_refused(self, fields: dict[str, Any], found: str) -> None:
+        import openjd.model as v0
+
+        template = _job_template(**fields)
+        with pytest.raises(DecodeValidationError) as exc_info:
+            decode_job_template(template=template)
+        assert str(exc_info.value) == (
+            f"'jobtemplate-2023-09' failed checks: invalid type: {found}, expected a string"
+        )
+        with pytest.raises(v0.DecodeValidationError):
+            v0.decode_job_template(template=template)
+
+    def test_a_numeric_field_still_takes_a_number(self) -> None:
+        template = _job_template(steps=_step_action(timeout=5))
+        assert isinstance(decode_job_template(template=template), JobTemplate)
+
+
+class TestEmptyDescriptionIsRefused:
+    """A ``<Description>`` has at least 1 character (Template Schemas §7.2,
+    openjd-rs#633), as the v0 reference requires."""
+
+    def test_empty_job_description(self) -> None:
+        import openjd.model as v0
+
+        template = _job_template(description="")
+        with pytest.raises(DecodeValidationError) as exc_info:
+            decode_job_template(template=template)
+        assert str(exc_info.value) == (
+            "'jobtemplate-2023-09' failed checks: "
+            "Validation error: Description should have at least 1 character"
+        )
+        with pytest.raises(v0.DecodeValidationError):
+            v0.decode_job_template(template=template)
+
+    def test_a_one_character_description_is_accepted(self) -> None:
+        assert isinstance(decode_job_template(template=_job_template(description=" ")), JobTemplate)
+
+
+class TestBareReferencesWithoutExpr:
+    """Without EXPR an interpolation must be a bare dotted name, so a name in
+    parentheses is refused (openjd-rs#633). v0 refuses it too, as a parse
+    error."""
+
+    def test_a_parenthesised_name_is_refused(self) -> None:
+        import openjd.model as v0
+
+        template = _job_template(
+            name="J{{ (Param.P) }}",
+            parameterDefinitions=[{"name": "P", "type": "STRING", "default": "x"}],
+        )
+        with pytest.raises(ModelValidationError) as exc_info:
+            decode_job_template(template=template)
+        assert str(exc_info.value) == (
+            "1 validation error for JobTemplate\n"
+            "name:\n"
+            "\tcomplex expressions require the EXPR extension."
+        )
+        with pytest.raises(v0.DecodeValidationError):
+            v0.decode_job_template(template=template)
+
+    def test_white_space_inside_the_braces_is_a_bare_name(self) -> None:
+        template = _job_template(
+            name="J{{  Param.P  }}",
+            parameterDefinitions=[{"name": "P", "type": "STRING", "default": "x"}],
+        )
+        assert isinstance(decode_job_template(template=template), JobTemplate)

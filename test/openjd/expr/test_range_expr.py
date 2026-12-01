@@ -221,13 +221,27 @@ class TestRangeExprCanonicalForm:
         assert hash(a) == hash(b)
 
     def test_values_span_the_64_bit_range(self) -> None:
-        """openjd-expr 0.13.0 (openjd-rs#469) widened the value domain from
-        magnitudes below 2**62 to every 64-bit integer except the most
-        negative one. Before, both of these raised an overflow error."""
+        """A value or an endpoint can be any 64-bit integer, -2**63 included
+        (openjd-rs#469, openjd-rs#633)."""
         assert str(RangeExpr("-9223372036854775807,9223372036854775807")) == (
             "-9223372036854775807,9223372036854775807"
         )
         assert str(RangeExpr("4611686018427387904")) == "4611686018427387904"
+        assert str(RangeExpr("-9223372036854775808")) == "-9223372036854775808"
+        assert str(RangeExpr("-9223372036854775808,9223372036854775807")) == (
+            "-9223372036854775808,9223372036854775807"
+        )
+        r = RangeExpr("-9223372036854775808--9223372036854775806")
+        assert list(r) == [-(2**63), -(2**63) + 1, -(2**63) + 2]
+        assert str(RangeExpr.from_list([-(2**63), 5])) == "-9223372036854775808,5"
+        assert len(RangeExpr("-9223372036854775808--2")) == 2**63 - 1
+
+    def test_a_value_below_the_64_bit_range_is_refused(self) -> None:
+        with pytest.raises(RangeExprError) as exc_info:
+            RangeExpr("-9223372036854775809")
+        assert str(exc_info.value) == (
+            "Invalid integer '9223372036854775809' in '-9223372036854775809'"
+        )
 
     def test_parsing_accepts_more_than_10000_elements(self) -> None:
         """openjd-expr 0.14.0 (openjd-rs#470) raised the element cap from

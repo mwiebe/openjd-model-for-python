@@ -132,6 +132,14 @@ bindings = generic.match_type(concrete)   # {TypeCode.TYPEVAR_T: ExprType("int")
 generic.substitute(bindings)              # ExprType("list[int]")
 ```
 
+An `ExprType` is at most 64 levels deep: each list, union or signature adds
+a level, and `unresolved[T]` is as deep as `T`. `ExprType(TypeCode, params)`,
+`ExprType.list`, `ExprType.union`, `nullable()` and `substitute()` raise
+`ExpressionError` with `Type nesting depth exceeded limit (64)` when the
+result would be deeper. A spec-form string is parsed to at most 10 levels of
+nesting, and a deeper one raises `ValueError` (`Type nesting depth
+exceeded`).
+
 ### `TypeCode`
 
 Enum identifying the kind of an `ExprType`.
@@ -767,8 +775,8 @@ A `RangeExpr` is kept in the canonical form of Template Schemas
 Two `RangeExpr`s are equal exactly when they have the same values.
 Every constructor raises `RangeExprError` when the canonical form would
 have more than 50,000 runs, and parsing accepts at most 50,000
-comma-separated elements. Values can be any 64-bit integer except the
-most negative one. The pure-Python
+comma-separated elements. Values can be any 64-bit integer, including
+`-2**63`, as a value or as an endpoint. The pure-Python
 `openjd.model._range_expr.IntRangeExpr` follows the input's elements
 instead.
 

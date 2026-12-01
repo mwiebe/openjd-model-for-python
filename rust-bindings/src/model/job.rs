@@ -951,15 +951,17 @@ fn task_param_def_from_dict(
         ));
     };
 
-    // Some variants require additional fields:
-    //   - `int`: { range, chunks: Option<ResolvedChunks> }
+    // The variants' fields:
     //   - `chunkInt`: { range, chunks: ResolvedChunks }
+    //   - `int`: { range }, where the serde form also accepts `"chunks": null`
+    //     and rejects any other `chunks` value ("an `int` task parameter
+    //     cannot have `chunks`; ...")
     //   - `float`/`string`/`path`: { range }
     let mut variant_obj = serde_json::Map::new();
     variant_obj.insert("range".to_string(), range_value);
     if matches!(variant, "int" | "chunkInt") {
-        // Pull `chunks` if the user supplied one; otherwise default to null
-        // for `int` (which is `Option<ResolvedChunks>`).
+        // Pass `chunks` through if the user supplied one, so that an `int`
+        // with chunks reaches serde and gets its error; otherwise null.
         let chunks_obj = dict.get_item("chunks")?;
         let chunks_value = match chunks_obj {
             Some(c) if !c.is_none() => {

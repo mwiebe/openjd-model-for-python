@@ -760,17 +760,45 @@ class ExprType:
     def type_params(self) -> builtins.list[ExprType]: ...
     def __new__(
         cls, arg: typing.Any, params: typing.Optional[typing.Sequence[ExprType]] = None
-    ) -> ExprType: ...
+    ) -> ExprType:
+        r"""
+        A type from its spec-form string, or from a `TypeCode` and its type
+        parameters. Raises `ValueError` for a string that doesn't parse
+        (including one nested more than 10 levels) or the wrong number of
+        parameters, and `ExpressionError` when a `TypeCode` form would be
+        deeper than 64 levels.
+        """
+
     @staticmethod
-    def list(elem: ExprType) -> ExprType: ...
+    def list(elem: ExprType) -> ExprType:
+        r"""
+        The type `list[elem]`. Raises `ExpressionError` when the result would
+        be deeper than 64 levels.
+        """
+
     @staticmethod
-    def union(types: typing.Sequence[ExprType]) -> ExprType: ...
-    def nullable(self) -> ExprType: ...
+    def union(types: typing.Sequence[ExprType]) -> ExprType:
+        r"""
+        The normalized union of `types`. Raises `ExpressionError` when the
+        result would be deeper than 64 levels.
+        """
+
+    def nullable(self) -> ExprType:
+        r"""
+        This type or `nulltype`. Raises `ExpressionError` when the result
+        would be deeper than 64 levels.
+        """
+
     def is_nullable(self) -> builtins.bool: ...
     def is_concrete(self) -> builtins.bool: ...
     def is_symbolic(self) -> builtins.bool: ...
     def match_type(self, other: ExprType) -> typing.Optional[dict]: ...
-    def substitute(self, bindings: dict) -> ExprType: ...
+    def substitute(self, bindings: dict) -> ExprType:
+        r"""
+        This type with each type variable in `bindings` replaced. Raises
+        `ExpressionError` when the result would be deeper than 64 levels.
+        """
+
     def __str__(self) -> builtins.str: ...
     def __repr__(self) -> builtins.str: ...
     def __eq__(self, other: ExprType) -> builtins.bool: ...
