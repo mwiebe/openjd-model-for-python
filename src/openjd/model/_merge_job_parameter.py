@@ -20,11 +20,10 @@ from .v2023_09 import (
     JobIntParameterDefinition,
 )
 
-# The four original scalar parameter types whose allowedValues / length /
-# value-range constraints are cross-merged by
-# merge_job_parameter_definitions_for_one. The EXPR-extension types (BOOL,
-# RANGE_EXPR, LIST[*]) carry different constraint shapes that are validated
-# per-definition at decode time and are not merged here.
+# The four original scalar parameter types. Their allowedValues / length /
+# value-range constraints are merged into a re-validated definition. The
+# EXPR-extension types (BOOL, RANGE_EXPR, LIST[*]) carry different constraint
+# shapes and are merged by _merge_expr_param_definitions.
 _LEGACY_CONSTRAINT_TYPES = frozenset(
     {
         JobParameterType.STRING,
@@ -172,8 +171,9 @@ def merge_job_parameter_definitions_for_one(
     Args:
         params: The definitions of one job parameter, in merge order.
         supported_extensions (optional): The extensions declared by the templates the definitions
-            came from. The merged definition is re-validated under this set, so omitting it applies
-            the base limits to a definition decode may have accepted under an extension.
+            came from. A merged STRING, INT, FLOAT or PATH definition is re-validated under this
+            set, so omitting it applies the base limits to a definition decode may have accepted
+            under an extension. The EXPR types are not re-validated as a whole.
 
     Returns (JobParameterDefinition):
         The result of merging all of the given definitions in to a single definition.
@@ -215,13 +215,6 @@ def merge_job_parameter_definitions_for_one(
 
     errors = list[str]()
 
-    # The allowedValues / path / string / number constraint shapes below
-    # belong only to the four original scalar parameter types. The EXPR
-    # extension (RFC 0007) types (BOOL, RANGE_EXPR, and the LIST[*] variants)
-    # carry their own constraint shapes (item:, minLength on lists, etc.) that
-    # are validated per-definition at decode time and are not cross-merged
-    # here, so skip the legacy constraint merge for them and just carry
-    # name/type/default forward.
     if param_type in _LEGACY_CONSTRAINT_TYPES:
         # The set of allowedValues for a parameter definition must be a subset as we proceed down the list.
         av_ret, err = _merge_allowed_values(params)
@@ -259,24 +252,112 @@ def merge_job_parameter_definitions_for_one(
             supported_extensions=supported_extensions,
         )
 
-    # EXPR-extension types (BOOL, RANGE_EXPR, LIST[*]): not cross-merged. Return
-    # the last-defined definition with the last-defined default applied.
-    # ``model_copy`` avoids re-validation, so this path does not re-trigger the EXPR
-    # extension gate at all. But because ``model_copy`` skips validators, re-validate the merged default
-    # against the base definition's own constraints explicitly so a default
-    # carried over from another source that violates them is still rejected
-    # (mirrors the ``parse_model`` re-validation the legacy path performs).
-    base = params[-1].definition
-    merged_default = merged_properties.get("default")
-    if merged_default is not None and merged_default is not base.default:
-        check_constraints = getattr(base, "_check_constraints", None)
-        if check_constraints is not None:
-            try:
-                check_constraints(merged_default)
-            except ValueError as err:
-                raise CompatibilityError(str(err))
-        return base.model_copy(update={"default": merged_default})
-    return base
+    return _merge_expr_param_definitions(params, merged_properties.get("default"))
+
+
+def _merge_expr_param_definitions(
+    params: list[SourcedParamDefinition], merged_default: Any
+) -> JobParameterDefinition:
+    """Merge the definitions of one EXPR-extension (BOOL, RANGE_EXPR or LIST[*]) job parameter.
+
+    The result is the last definition with these properties replaced:
+
+    * ``minLength`` / ``maxLength`` (RANGE_EXPR and every LIST type): the largest minimum and
+      the smallest maximum. A merged minLength above the merged maxLength is a conflict.
+    * ``item`` (and the inner ``item`` of LIST[LIST[INT]]): narrowed property by property, as
+      :func:`_merge_item_constraints` describes.
+    * ``objectType`` / ``dataFlow`` (LIST[PATH]): the last value defined. Differing values are
+      not a conflict; Template Schemas 1.2.1 names that conflict only for PATH.
+    * ``default``: ``merged_default``, which must satisfy the merged constraints.
+
+    BOOL has no constraints, so only its default is merged.
+
+    The constraint values come from definitions that were already validated, so the merged
+    definition is built with ``model_copy`` and is not re-validated as a whole; only the
+    default is checked against it. Re-validating would also need the extensions the definitions
+    were decoded under, which callers of :func:`merge_job_parameter_definitions_for_one` may
+    leave out, and every EXPR type is refused without EXPR.
+    """
+    param_type = params[-1].definition.type
+    update = dict[str, Any]()
+    errors = list[str]()
+
+    if param_type != JobParameterType.BOOL:
+        ret, err = _merge_string_kind_param_constraints(params)
+        update.update(ret)
+        errors.extend(err)
+
+    if param_type == JobParameterType.LIST_PATH:
+        for prop in ("objectType", "dataFlow"):
+            values = [
+                getattr(param.definition, prop)
+                for param in params
+                if getattr(param.definition, prop, None) is not None
+            ]
+            if values:
+                update[prop] = values[-1]
+
+    # getattr: only the LIST types other than LIST[BOOL] have an ``item`` property.
+    items = [
+        getattr(param.definition, "item")
+        for param in params
+        if getattr(param.definition, "item", None) is not None
+    ]
+    if items:
+        update["item"] = _merge_item_constraints(items)
+
+    if errors:
+        raise CompatibilityError("\n".join(errors))
+
+    merged = params[-1].definition.model_copy(update=update)
+    if merged_default is None:
+        return merged
+    # model_copy skips validators, so check the default against the merged constraints here.
+    # The last definition's own default can break a constraint that another definition adds.
+    check_constraints = getattr(merged, "_check_constraints", None)
+    if check_constraints is not None:
+        try:
+            check_constraints(merged_default)
+        except ValueError as err:
+            raise CompatibilityError(str(err))
+    return merged.model_copy(update={"default": merged_default})
+
+
+def _merge_item_constraints(items: list[Any]) -> Any:
+    """Merge the ``item`` constraints of several definitions of one LIST job parameter.
+
+    Every item is an instance of the same constraint model. Each property narrows the way the
+    matching top-level property does: ``allowedValues`` lists are intersected, ``minValue`` and
+    ``minLength`` take the largest value given, ``maxValue`` and ``maxLength`` the smallest, and
+    a nested ``item`` (LIST[LIST[INT]]) is merged the same way.
+
+    An ``allowedValues: []`` is a constraint that no value satisfies, as it is in one
+    definition. Unsatisfiable item constraints are not a conflict here: an empty intersection,
+    or a minimum above a maximum, refuses every item of a value at job creation, and an empty
+    list still satisfies them.
+    """
+    model = type(items[-1])
+    merged = dict[str, Any]()
+    for prop in model.model_fields:
+        values = [getattr(item, prop) for item in items if getattr(item, prop) is not None]
+        if not values:
+            continue
+        if prop == "allowedValues":
+            common = set(values[0])
+            for value in values[1:]:
+                common.intersection_update(value)
+            merged[prop] = sorted(common)
+        elif prop in ("minValue", "minLength"):
+            merged[prop] = max(values)
+        elif prop in ("maxValue", "maxLength"):
+            merged[prop] = min(values)
+        elif prop == "item":
+            merged[prop] = _merge_item_constraints(values)
+        else:
+            raise NotImplementedError(
+                f"Merging item property '{prop}'. Please report this as a bug."
+            )
+    return model(**merged)
 
 
 def _merge_allowed_values(

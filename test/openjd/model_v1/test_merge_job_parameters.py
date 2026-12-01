@@ -621,3 +621,509 @@ class TestPreprocessAllowedValuesManyDefinitions_v2023_09:
             f"Parameter 'Foo': merged {param_type} allowedValues have no common values\n"
             f"Parameter 'Foo': value {shown} is not in allowed values"
         )
+
+
+# ---- EXPR extension types: BOOL, RANGE_EXPR and LIST[*] ----
+
+_LIST_AND_RANGE_TYPES = [
+    "RANGE_EXPR",
+    "LIST[STRING]",
+    "LIST[PATH]",
+    "LIST[INT]",
+    "LIST[FLOAT]",
+    "LIST[BOOL]",
+    "LIST[LIST[INT]]",
+]
+
+
+def _preprocess_expr(
+    param_type: str, props_list: list[dict[str, Any]], value: Optional[str]
+) -> dict[str, Any]:
+    """Merge one definition of ``Foo`` per entry of ``props_list`` (environment templates in
+    order, then the job template last) and preprocess ``Foo=value``."""
+    envs = [
+        decode_environment_template(
+            template={
+                "specificationVersion": "environment-2023-09",
+                "extensions": ["EXPR"],
+                "parameterDefinitions": [{"name": "Foo", "type": param_type, **props}],
+                "environment": {"name": f"Env{i}", **BASIC_ENVIRONMENT_TEMPLATE_ACTION_2023_09},
+            },
+            supported_extensions=["EXPR"],
+        )
+        for i, props in enumerate(props_list[:-1])
+    ]
+    job_template = decode_job_template(
+        template={
+            "specificationVersion": "jobtemplate-2023-09",
+            "extensions": ["EXPR"],
+            "name": "Job",
+            "parameterDefinitions": [{"name": "Foo", "type": param_type, **props_list[-1]}],
+            "steps": [BASIC_JOB_TEMPLATE_STEP_2023_09],
+        },
+        supported_extensions=["EXPR"],
+    )
+    return preprocess_job_parameters(
+        job_template=job_template,
+        environment_templates=envs,
+        job_parameter_values={} if value is None else {"Foo": value},
+        job_template_dir=str(Path.cwd()),
+        current_working_dir=str(Path.cwd()),
+    )
+
+
+class TestPreprocessExprParameters_v2023_09:
+    """Parity with the v0 TestMergeExprParameters_v2023_09: Template Schemas 1.2.1 for the EXPR
+    parameter types. The messages are openjd-rs's, which differ in wording from v0's."""
+
+    @pytest.mark.parametrize("param_type", _LIST_AND_RANGE_TYPES)
+    def test_length_conflict_refuses_job_creation(self, param_type: str) -> None:
+        # GIVEN: each definition alone is satisfiable, but no length satisfies both.
+        value = "1-3" if param_type == "RANGE_EXPR" else "[]"
+
+        # WHEN
+        with pytest.raises(DecodeValidationError) as excinfo:
+            _preprocess_expr(param_type, [{"minLength": 3}, {"maxLength": 2}], value)
+
+        # THEN
+        expected = (
+            f"Parameter 'Foo': merged {param_type} constraints have no valid length"
+            " (minLength 3 > maxLength 2)"
+        )
+        if param_type != "RANGE_EXPR":
+            expected += "\nParameter 'Foo': list length 0 is less than minimum 3"
+        assert str(excinfo.value) == expected
+
+    @pytest.mark.parametrize("param_type", _LIST_AND_RANGE_TYPES)
+    def test_one_definition_length_conflict_refuses_job_creation(self, param_type: str) -> None:
+        # GIVEN: a definition that template validation accepts, though no length satisfies it.
+        value = "1-3" if param_type == "RANGE_EXPR" else "[]"
+
+        # WHEN
+        with pytest.raises(DecodeValidationError) as excinfo:
+            _preprocess_expr(param_type, [{"minLength": 3, "maxLength": 2}], value)
+
+        # THEN
+        expected = (
+            f"Parameter 'Foo': merged {param_type} constraints have no valid length"
+            " (minLength 3 > maxLength 2)"
+        )
+        if param_type != "RANGE_EXPR":
+            expected += "\nParameter 'Foo': list length 0 is less than minimum 3"
+        assert str(excinfo.value) == expected
+
+    @pytest.mark.parametrize(
+        "param_type, given, value, expected",
+        [
+            pytest.param(
+                "LIST[INT]",
+                [{"minLength": 3}, {}],
+                "[1, 2]",
+                "list length 2 is less than minimum 3",
+                id="minLength",
+            ),
+            pytest.param(
+                "LIST[STRING]",
+                [{"maxLength": 2}, {"maxLength": 5}],
+                '["a", "b", "c"]',
+                "list length 3 exceeds maximum 2",
+                id="maxLength",
+            ),
+            pytest.param(
+                "LIST[BOOL]",
+                [{"minLength": 2}, {}],
+                "[true]",
+                "list length 1 is less than minimum 2",
+                id="LIST[BOOL] minLength",
+            ),
+            pytest.param(
+                "LIST[INT]",
+                [{"item": {"minValue": 10}}, {}],
+                "[10, 5]",
+                "item[1] value 5 is less than minimum 10",
+                id="LIST[INT] item.minValue",
+            ),
+            pytest.param(
+                "LIST[INT]",
+                [{"item": {"maxValue": 10}}, {"item": {"maxValue": 100}}],
+                "[50]",
+                "item[0] value 50 exceeds maximum 10",
+                id="LIST[INT] item.maxValue",
+            ),
+            pytest.param(
+                "LIST[INT]",
+                [{"item": {"minValue": 0}}, {"item": {"minValue": 5}}, {"item": {"minValue": 1}}],
+                "[3]",
+                "item[0] value 3 is less than minimum 5",
+                id="LIST[INT] later wider item.minValue",
+            ),
+            pytest.param(
+                "LIST[INT]",
+                [{"item": {"allowedValues": [1, 2, 3]}}, {"item": {"allowedValues": [2, 3, 4]}}],
+                "[4]",
+                "item[0] value 4 is not in allowed values",
+                id="LIST[INT] item.allowedValues",
+            ),
+            pytest.param(
+                "LIST[FLOAT]",
+                [{"item": {"minValue": "1.5"}}, {}],
+                "[1.25]",
+                "item[0] value 1.25 is less than minimum 1.5",
+                id="LIST[FLOAT] item.minValue",
+            ),
+            pytest.param(
+                "LIST[FLOAT]",
+                [{"item": {"maxValue": "2.5"}}, {"item": {"maxValue": "10.5"}}],
+                "[3.5]",
+                "item[0] value 3.5 exceeds maximum 2.5",
+                id="LIST[FLOAT] item.maxValue",
+            ),
+            pytest.param(
+                "LIST[FLOAT]",
+                [
+                    {"item": {"allowedValues": ["0.5", "1.5"]}},
+                    {"item": {"allowedValues": ["1.5", "2.5"]}},
+                ],
+                "[2.5]",
+                "item[0] value 2.5 is not in allowed values",
+                id="LIST[FLOAT] item.allowedValues",
+            ),
+            pytest.param(
+                "LIST[STRING]",
+                [{"item": {"minLength": 3}}, {}],
+                '["abc", "ab"]',
+                "item[1] length 2 is less than minimum 3",
+                id="LIST[STRING] item.minLength",
+            ),
+            pytest.param(
+                "LIST[STRING]",
+                [{"item": {"maxLength": 2}}, {"item": {"maxLength": 5}}],
+                '["abc"]',
+                "item[0] length 3 exceeds maximum 2",
+                id="LIST[STRING] item.maxLength",
+            ),
+            pytest.param(
+                "LIST[STRING]",
+                [{"item": {"allowedValues": ["a", "b"]}}, {"item": {"allowedValues": ["b", "c"]}}],
+                '["c"]',
+                "item[0] value 'c' is not in allowed values",
+                id="LIST[STRING] item.allowedValues",
+            ),
+            pytest.param(
+                "LIST[PATH]",
+                [{"item": {"maxLength": 1}}, {}],
+                '["ab"]',
+                # Checked once joined with the current working directory.
+                f"item[0] length {len(str(Path.cwd() / 'ab'))} exceeds maximum 1",
+                id="LIST[PATH] item.maxLength",
+            ),
+            pytest.param(
+                "LIST[LIST[INT]]",
+                [{"item": {"minLength": 2}}, {}],
+                "[[1, 2], [3]]",
+                "item[1] length 1 is less than minimum 2",
+                id="LIST[LIST[INT]] item.minLength",
+            ),
+            pytest.param(
+                "LIST[LIST[INT]]",
+                [{"item": {"maxLength": 1}}, {"item": {"maxLength": 3}}],
+                "[[1, 2]]",
+                "item[0] length 2 exceeds maximum 1",
+                id="LIST[LIST[INT]] item.maxLength",
+            ),
+            pytest.param(
+                "LIST[LIST[INT]]",
+                [{"item": {"item": {"minValue": 0}}}, {}],
+                "[[-1]]",
+                "item[0][0] value -1 is less than minimum 0",
+                id="LIST[LIST[INT]] item.item.minValue",
+            ),
+            pytest.param(
+                "LIST[LIST[INT]]",
+                [{"item": {"item": {"maxValue": 5}}}, {"item": {"item": {"maxValue": 10}}}],
+                "[[7]]",
+                "item[0][0] value 7 exceeds maximum 5",
+                id="LIST[LIST[INT]] item.item.maxValue",
+            ),
+            pytest.param(
+                "LIST[LIST[INT]]",
+                [
+                    {"item": {"item": {"allowedValues": [1, 2]}}},
+                    {"item": {"item": {"allowedValues": [2, 3]}}},
+                ],
+                "[[3]]",
+                "item[0][0] value 3 is not in allowed values",
+                id="LIST[LIST[INT]] item.item.allowedValues",
+            ),
+        ],
+    )
+    def test_preprocess_refuses_value(
+        self, param_type: str, given: list[dict[str, Any]], value: str, expected: str
+    ) -> None:
+        # GIVEN: the job template alone accepts the value; an earlier definition refuses it.
+        # WHEN
+        with pytest.raises(DecodeValidationError) as excinfo:
+            _preprocess_expr(param_type, given, value)
+
+        # THEN
+        assert str(excinfo.value) == f"Parameter 'Foo': {expected}"
+
+    @pytest.mark.parametrize(
+        "param_type, given, value, expected",
+        [
+            pytest.param(
+                "LIST[INT]",
+                [
+                    {"minLength": 1, "item": {"minValue": 0, "allowedValues": [1, 2, 50]}},
+                    {"maxLength": 2, "item": {"maxValue": 60, "allowedValues": [2, 50, 70]}},
+                ],
+                "[2, 50]",
+                "[2, 50]",
+                id="LIST[INT]",
+            ),
+            pytest.param(
+                "LIST[FLOAT]",
+                [{"item": {"minValue": "0.5"}}, {"item": {"maxValue": "2.5"}}],
+                "[0.5, 2.5]",
+                "[0.5, 2.5]",
+                id="LIST[FLOAT]",
+            ),
+            pytest.param(
+                "LIST[STRING]",
+                [
+                    {"item": {"minLength": 1, "allowedValues": ["ab", "cd"]}},
+                    {"item": {"maxLength": 2, "allowedValues": ["cd", "ef"]}},
+                ],
+                '["cd"]',
+                '["cd"]',
+                id="LIST[STRING]",
+            ),
+            pytest.param(
+                "LIST[LIST[INT]]",
+                [
+                    {"item": {"minLength": 1, "item": {"minValue": 0}}},
+                    {"maxLength": 2, "item": {"maxLength": 2, "item": {"allowedValues": [0, 9]}}},
+                ],
+                "[[0, 9], [9]]",
+                "[[0, 9], [9]]",
+                id="LIST[LIST[INT]]",
+            ),
+            pytest.param(
+                "LIST[BOOL]",
+                [{"minLength": 1}, {"maxLength": 2}],
+                "[true, false]",
+                "[true, false]",
+                id="LIST[BOOL]",
+            ),
+            pytest.param(
+                "RANGE_EXPR",
+                [{"minLength": 1}, {"maxLength": 10}],
+                "1-3",
+                "1-3",
+                id="RANGE_EXPR",
+            ),
+        ],
+    )
+    def test_preprocess_accepts_value(
+        self, param_type: str, given: list[dict[str, Any]], value: str, expected: str
+    ) -> None:
+        # WHEN
+        result = _preprocess_expr(param_type, given, value)
+
+        # THEN
+        assert list(result) == ["Foo"]
+        assert result["Foo"].value == expected
+
+    @pytest.mark.parametrize(
+        "param_type, given, value, expected",
+        [
+            pytest.param(
+                "LIST[INT]",
+                [{"item": {"allowedValues": [1]}}, {"item": {"allowedValues": [2]}}],
+                "[2]",
+                "item[0] value 2 is not in allowed values",
+                id="empty item.allowedValues intersection",
+            ),
+            pytest.param(
+                "LIST[INT]",
+                [{"item": {"minValue": 5}}, {"item": {"maxValue": 3}}],
+                "[4]",
+                "item[0] value 4 is less than minimum 5",
+                id="item.minValue above item.maxValue",
+            ),
+            pytest.param(
+                "LIST[STRING]",
+                [{"item": {"minLength": 5}}, {"item": {"maxLength": 3}}],
+                '["abcd"]',
+                "item[0] length 4 is less than minimum 5",
+                id="item.minLength above item.maxLength",
+            ),
+            pytest.param(
+                "LIST[INT]",
+                [{"item": {"allowedValues": []}}, {"item": {"allowedValues": [1, 2]}}],
+                "[1]",
+                "item[0] value 1 is not in allowed values",
+                id="item.allowedValues [] in one definition",
+            ),
+            pytest.param(
+                "LIST[LIST[INT]]",
+                [{"item": {"minLength": 3}}, {"item": {"maxLength": 2}}],
+                "[[1, 2]]",
+                "item[0] length 2 is less than minimum 3",
+                id="LIST[LIST[INT]] item.minLength above item.maxLength",
+            ),
+            pytest.param(
+                "LIST[LIST[INT]]",
+                [{"item": {"item": {"minValue": 5}}}, {"item": {"item": {"maxValue": 3}}}],
+                "[[4]]",
+                "item[0][0] value 4 is less than minimum 5",
+                id="item.item.minValue above item.item.maxValue",
+            ),
+            pytest.param(
+                "LIST[LIST[INT]]",
+                [
+                    {"item": {"item": {"allowedValues": [1]}}},
+                    {"item": {"item": {"allowedValues": [2]}}},
+                ],
+                "[[2]]",
+                "item[0][0] value 2 is not in allowed values",
+                id="empty item.item.allowedValues intersection",
+            ),
+        ],
+    )
+    def test_unsatisfiable_item_constraints(
+        self, param_type: str, given: list[dict[str, Any]], value: str, expected: str
+    ) -> None:
+        # GIVEN: item constraints no item satisfies. They are not a conflict: an empty list
+        # still satisfies them, and every item is refused.
+        # WHEN
+        result = _preprocess_expr(param_type, given, "[]")
+        with pytest.raises(DecodeValidationError) as excinfo:
+            _preprocess_expr(param_type, given, value)
+
+        # THEN
+        assert result["Foo"].value == "[]"
+        assert str(excinfo.value) == f"Parameter 'Foo': {expected}"
+
+    @pytest.mark.parametrize(
+        "given",
+        [
+            pytest.param([{"item": {"maxValue": 5}}, {"default": [7]}], id="job default"),
+            pytest.param([{"default": [7]}, {"item": {"maxValue": 5}}], id="environment default"),
+        ],
+    )
+    def test_merged_default_must_satisfy_merged_constraints(
+        self, given: list[dict[str, Any]]
+    ) -> None:
+        # GIVEN: each definition's own default satisfies that definition. No value is given.
+        # WHEN
+        with pytest.raises(DecodeValidationError) as excinfo:
+            _preprocess_expr("LIST[INT]", given, None)
+
+        # THEN
+        assert str(excinfo.value) == "Parameter 'Foo': item[0] value 7 exceeds maximum 5"
+
+    @pytest.mark.parametrize(
+        "param_type, given, expected",
+        [
+            pytest.param(
+                "LIST[BOOL]",
+                [{"minLength": 2}, {"default": [True]}],
+                "list length 1 is less than minimum 2",
+                id="LIST[BOOL] minLength",
+            ),
+            pytest.param(
+                "LIST[STRING]",
+                [{"default": ["c"]}, {"item": {"allowedValues": ["a", "b"]}}],
+                "item[0] value 'c' is not in allowed values",
+                id="LIST[STRING] item.allowedValues",
+            ),
+        ],
+    )
+    def test_merged_default_must_satisfy_merged_constraints_of_other_types(
+        self, param_type: str, given: list[dict[str, Any]], expected: str
+    ) -> None:
+        # WHEN
+        with pytest.raises(DecodeValidationError) as excinfo:
+            _preprocess_expr(param_type, given, None)
+
+        # THEN
+        assert str(excinfo.value) == f"Parameter 'Foo': {expected}"
+
+    @pytest.mark.parametrize(
+        "param_type, given, expected",
+        [
+            pytest.param("BOOL", [{"default": True}, {}], "true", id="BOOL"),
+            pytest.param(
+                "RANGE_EXPR", [{"default": "1-3"}, {"maxLength": 10}], "1-3", id="RANGE_EXPR"
+            ),
+            pytest.param(
+                "LIST[BOOL]",
+                [{"default": ["yes", 0]}, {"maxLength": 2}],
+                "[true, false]",
+                id="LIST[BOOL]",
+            ),
+        ],
+    )
+    def test_merged_default_from_an_environment(
+        self, param_type: str, given: list[dict[str, Any]], expected: str
+    ) -> None:
+        # WHEN
+        result = _preprocess_expr(param_type, given, None)
+
+        # THEN
+        assert result["Foo"].value == expected
+
+    def test_merged_default_is_not_checked_when_a_value_is_given(self) -> None:
+        # v0 refuses this merge whether or not a value is given (see the v0
+        # test_merged_default_must_satisfy_merged_constraints); openjd-rs checks the merged
+        # default only when it is used.
+        # WHEN
+        result = _preprocess_expr("LIST[INT]", [{"item": {"maxValue": 5}}, {"default": [7]}], "[1]")
+
+        # THEN
+        assert result["Foo"].value == "[1]"
+
+    def test_merged_default_is_the_last_default(self) -> None:
+        # WHEN
+        result = _preprocess_expr(
+            "LIST[INT]", [{"default": [9]}, {"default": [1, 2]}, {"item": {"maxValue": 5}}], None
+        )
+
+        # THEN
+        assert result["Foo"].value == "[1, 2]"
+
+    def test_list_path_object_type_and_data_flow_may_differ(self) -> None:
+        # GIVEN: Template Schemas 1.2.1 names an objectType / dataFlow conflict for PATH only.
+        env = decode_environment_template(
+            template={
+                "specificationVersion": "environment-2023-09",
+                "extensions": ["EXPR"],
+                "parameterDefinitions": [
+                    {"name": "Foo", "type": "LIST[PATH]", "objectType": "FILE", "dataFlow": "IN"}
+                ],
+                "environment": {"name": "Env0", **BASIC_ENVIRONMENT_TEMPLATE_ACTION_2023_09},
+            },
+            supported_extensions=["EXPR"],
+        )
+        job_template = decode_job_template(
+            template={
+                "specificationVersion": "jobtemplate-2023-09",
+                "extensions": ["EXPR"],
+                "name": "Job",
+                "parameterDefinitions": [
+                    {"name": "Foo", "type": "LIST[PATH]", "objectType": "DIRECTORY"}
+                ],
+                "steps": [BASIC_JOB_TEMPLATE_STEP_2023_09],
+            },
+            supported_extensions=["EXPR"],
+        )
+
+        # WHEN
+        [merged] = merge_job_parameter_definitions(
+            job_template=job_template, environment_templates=[env]
+        )
+
+        # THEN
+        assert merged["objectType"] == "DIRECTORY"
+        assert merged["dataFlow"] == "IN"
