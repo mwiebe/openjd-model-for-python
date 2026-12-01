@@ -584,6 +584,128 @@ class TestPreprocessJobParameters_2023_09:  # noqa: N801
         assert "parameter Foo value must be at most 1 characters" in str(excinfo.value)
         assert len(str(excinfo.value).split("\n")) == 1
 
+    # A minValue or maxValue is checked whenever it is present, including a bound of zero.
+    @pytest.mark.parametrize(
+        "param_type,bounds,value,message",
+        [
+            pytest.param(
+                "INT",
+                {"minValue": 0},
+                "-5",
+                "Value (-5) for parameter Foo must be at least 0.",
+                id="int min 0",
+            ),
+            pytest.param(
+                "INT",
+                {"maxValue": 0},
+                "5",
+                "Value (5) for parameter Foo must be at most 0.",
+                id="int max 0",
+            ),
+            pytest.param(
+                "INT",
+                {"minValue": -3},
+                "-4",
+                "Value (-4) for parameter Foo must be at least -3.",
+                id="int min -3",
+            ),
+            pytest.param(
+                "INT",
+                {"maxValue": 3},
+                "4",
+                "Value (4) for parameter Foo must be at most 3.",
+                id="int max 3",
+            ),
+            pytest.param(
+                "FLOAT",
+                {"minValue": 0},
+                "-0.5",
+                "Value (-0.5) for parameter Foo must be at least 0.",
+                id="float min 0",
+            ),
+            pytest.param(
+                "FLOAT",
+                {"maxValue": 0.0},
+                "0.5",
+                "Value (0.5) for parameter Foo must be at most 0.0.",
+                id="float max 0.0",
+            ),
+            pytest.param(
+                "FLOAT",
+                {"minValue": -1.5},
+                "-1.6",
+                "Value (-1.6) for parameter Foo must be at least -1.5.",
+                id="float min -1.5",
+            ),
+            pytest.param(
+                "FLOAT",
+                {"maxValue": 2.5},
+                "2.6",
+                "Value (2.6) for parameter Foo must be at most 2.5.",
+                id="float max 2.5",
+            ),
+        ],
+    )
+    def test_checks_numeric_bounds(
+        self, param_type: str, bounds: dict[str, Any], value: str, message: str
+    ) -> None:
+        # GIVEN
+        job_parameter_values: JobParameterInputValues = {"Foo": value}
+        job_template = decode_job_template(
+            template=dict(
+                specificationVersion="jobtemplate-2023-09",
+                name="test",
+                parameterDefinitions=[{"name": "Foo", "type": param_type, **bounds}],
+                steps=minimal_steps_v2023_09,
+            )
+        )
+
+        # WHEN
+        with pytest.raises(ValueError) as excinfo:
+            preprocess_job_parameters(
+                job_template=job_template,
+                job_parameter_values=job_parameter_values,
+                job_template_dir=self.template_dir,
+                current_working_dir=self.current_working_dir,
+            )
+
+        # THEN
+        assert str(excinfo.value) == message
+
+    @pytest.mark.parametrize(
+        "param_type,bounds,value",
+        [
+            pytest.param("INT", {"minValue": 0, "maxValue": 0}, "0", id="int min 0 max 0"),
+            pytest.param("FLOAT", {"minValue": 0, "maxValue": 0}, "0.0", id="float min 0 max 0"),
+        ],
+    )
+    def test_accepts_value_on_zero_bounds(
+        self, param_type: str, bounds: dict[str, Any], value: str
+    ) -> None:
+        # GIVEN
+        job_parameter_values: JobParameterInputValues = {"Foo": value}
+        job_template = decode_job_template(
+            template=dict(
+                specificationVersion="jobtemplate-2023-09",
+                name="test",
+                parameterDefinitions=[{"name": "Foo", "type": param_type, **bounds}],
+                steps=minimal_steps_v2023_09,
+            )
+        )
+
+        # WHEN
+        result = preprocess_job_parameters(
+            job_template=job_template,
+            job_parameter_values=job_parameter_values,
+            job_template_dir=self.template_dir,
+            current_working_dir=self.current_working_dir,
+        )
+
+        # THEN
+        assert result["Foo"] == ParameterValue(
+            type=getattr(ParameterValueType, param_type), value=value
+        )
+
     def test_checks_contraints_with_environments(self) -> None:
         # Test that we see errors if a constraint is violated.
 

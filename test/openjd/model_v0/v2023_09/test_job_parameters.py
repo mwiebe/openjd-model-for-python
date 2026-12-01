@@ -1596,6 +1596,101 @@ class TestJobIntParameterDefinition:
         with pytest.raises(ValueError):
             parameter._check_constraints(value)
 
+    # A bound is checked whenever it is present, including a bound of zero.
+    @pytest.mark.parametrize(
+        "bounds,value",
+        [
+            pytest.param({"minValue": 0}, 0, id="min 0, value 0"),
+            pytest.param({"minValue": 0}, "0", id="min 0, value '0'"),
+            pytest.param({"maxValue": 0}, 0, id="max 0, value 0"),
+            pytest.param({"minValue": 0, "maxValue": 0}, 0, id="min 0 max 0, value 0"),
+            pytest.param({"minValue": "0"}, 0, id="min '0', value 0"),
+            pytest.param({"minValue": -3}, -3, id="min -3, value -3"),
+            pytest.param({"maxValue": -3}, -3, id="max -3, value -3"),
+            pytest.param({"minValue": 3}, 3, id="min 3, value 3"),
+            pytest.param({"maxValue": 3}, 3, id="max 3, value 3"),
+        ],
+    )
+    def test_check_constraints_bound_satisfied(self, bounds: dict[str, Any], value: Any) -> None:
+        # GIVEN
+        parameter = JobIntParameterDefinition(name="Foo", type="INT", **bounds)
+
+        # WHEN
+        #  will raise if the value doesn't pass the checks
+        parameter._check_constraints(value)
+
+    @pytest.mark.parametrize(
+        "bounds,value,message",
+        [
+            pytest.param(
+                {"minValue": 0}, -1, "Value (-1) for parameter Foo must be at least 0.", id="min 0"
+            ),
+            pytest.param(
+                {"minValue": 0},
+                "-5",
+                "Value (-5) for parameter Foo must be at least 0.",
+                id="min 0, string value",
+            ),
+            pytest.param(
+                {"minValue": "0"},
+                -1,
+                "Value (-1) for parameter Foo must be at least 0.",
+                id="min '0'",
+            ),
+            pytest.param(
+                {"maxValue": 0}, 1, "Value (1) for parameter Foo must be at most 0.", id="max 0"
+            ),
+            pytest.param(
+                {"maxValue": "0"},
+                5,
+                "Value (5) for parameter Foo must be at most 0.",
+                id="max '0'",
+            ),
+            pytest.param(
+                {"minValue": 0, "maxValue": 0},
+                1,
+                "Value (1) for parameter Foo must be at most 0.",
+                id="min 0 max 0, above",
+            ),
+            pytest.param(
+                {"minValue": 0, "maxValue": 0},
+                -1,
+                "Value (-1) for parameter Foo must be at least 0.",
+                id="min 0 max 0, below",
+            ),
+            pytest.param(
+                {"minValue": -3},
+                -4,
+                "Value (-4) for parameter Foo must be at least -3.",
+                id="min -3",
+            ),
+            pytest.param(
+                {"maxValue": -3},
+                -2,
+                "Value (-2) for parameter Foo must be at most -3.",
+                id="max -3",
+            ),
+            pytest.param(
+                {"minValue": 3}, 2, "Value (2) for parameter Foo must be at least 3.", id="min 3"
+            ),
+            pytest.param(
+                {"maxValue": 3}, 4, "Value (4) for parameter Foo must be at most 3.", id="max 3"
+            ),
+        ],
+    )
+    def test_check_constraints_bound_violated(
+        self, bounds: dict[str, Any], value: Any, message: str
+    ) -> None:
+        # GIVEN
+        parameter = JobIntParameterDefinition(name="Foo", type="INT", **bounds)
+
+        # WHEN
+        with pytest.raises(ValueError) as excinfo:
+            parameter._check_constraints(value)
+
+        # THEN
+        assert str(excinfo.value) == message
+
 
 class TestJobFloatParameterDefinition:
     @pytest.mark.parametrize(
@@ -2073,3 +2168,111 @@ class TestJobFloatParameterDefinition:
         # WHEN
         with pytest.raises(ValueError):
             parameter._check_constraints(value)
+
+    # A bound is checked whenever it is present, including a bound of zero.
+    @pytest.mark.parametrize(
+        "bounds,value",
+        [
+            pytest.param({"minValue": 0}, 0, id="min 0, value 0"),
+            pytest.param({"minValue": 0}, "0.0", id="min 0, value '0.0'"),
+            pytest.param({"minValue": 0}, "-0.0", id="min 0, value '-0.0'"),
+            pytest.param({"maxValue": 0.0}, 0.0, id="max 0.0, value 0.0"),
+            pytest.param({"minValue": 0, "maxValue": 0}, 0, id="min 0 max 0, value 0"),
+            pytest.param({"minValue": "0.0"}, 0, id="min '0.0', value 0"),
+            pytest.param({"minValue": -1.5}, -1.5, id="min -1.5, value -1.5"),
+            pytest.param({"maxValue": -1.5}, -1.5, id="max -1.5, value -1.5"),
+            pytest.param({"minValue": 2.5}, 2.5, id="min 2.5, value 2.5"),
+            pytest.param({"maxValue": 2.5}, 2.5, id="max 2.5, value 2.5"),
+        ],
+    )
+    def test_check_constraints_bound_satisfied(self, bounds: dict[str, Any], value: Any) -> None:
+        # GIVEN
+        parameter = JobFloatParameterDefinition(name="Foo", type="FLOAT", **bounds)
+
+        # WHEN
+        #  will raise if the value doesn't pass the checks
+        parameter._check_constraints(value)
+
+    @pytest.mark.parametrize(
+        "bounds,value,message",
+        [
+            pytest.param(
+                {"minValue": 0},
+                -0.5,
+                "Value (-0.5) for parameter Foo must be at least 0.",
+                id="min 0",
+            ),
+            pytest.param(
+                {"minValue": 0},
+                "-0.5",
+                "Value (-0.5) for parameter Foo must be at least 0.",
+                id="min 0, string value",
+            ),
+            pytest.param(
+                {"minValue": "0.0"},
+                -0.1,
+                "Value (-0.1) for parameter Foo must be at least 0.0.",
+                id="min '0.0'",
+            ),
+            pytest.param(
+                {"maxValue": 0.0},
+                0.5,
+                "Value (0.5) for parameter Foo must be at most 0.0.",
+                id="max 0.0",
+            ),
+            pytest.param(
+                {"maxValue": "0"},
+                0.1,
+                "Value (0.1) for parameter Foo must be at most 0.",
+                id="max '0'",
+            ),
+            pytest.param(
+                {"minValue": 0, "maxValue": 0},
+                0.1,
+                "Value (0.1) for parameter Foo must be at most 0.",
+                id="min 0 max 0, above",
+            ),
+            pytest.param(
+                {"minValue": 0, "maxValue": 0},
+                -0.1,
+                "Value (-0.1) for parameter Foo must be at least 0.",
+                id="min 0 max 0, below",
+            ),
+            pytest.param(
+                {"minValue": -1.5},
+                -1.6,
+                "Value (-1.6) for parameter Foo must be at least -1.5.",
+                id="min -1.5",
+            ),
+            pytest.param(
+                {"maxValue": -1.5},
+                -1.4,
+                "Value (-1.4) for parameter Foo must be at most -1.5.",
+                id="max -1.5",
+            ),
+            pytest.param(
+                {"minValue": 2.5},
+                2.4,
+                "Value (2.4) for parameter Foo must be at least 2.5.",
+                id="min 2.5",
+            ),
+            pytest.param(
+                {"maxValue": 2.5},
+                2.6,
+                "Value (2.6) for parameter Foo must be at most 2.5.",
+                id="max 2.5",
+            ),
+        ],
+    )
+    def test_check_constraints_bound_violated(
+        self, bounds: dict[str, Any], value: Any, message: str
+    ) -> None:
+        # GIVEN
+        parameter = JobFloatParameterDefinition(name="Foo", type="FLOAT", **bounds)
+
+        # WHEN
+        with pytest.raises(ValueError) as excinfo:
+            parameter._check_constraints(value)
+
+        # THEN
+        assert str(excinfo.value) == message

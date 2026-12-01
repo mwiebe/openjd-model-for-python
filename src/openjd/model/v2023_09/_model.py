@@ -2291,11 +2291,11 @@ class JobStringParameterDefinition(
             raise ValueError(f"Value ({value}) for parameter {self.name} must be string type.")
         if self.allowedValues and value not in self.allowedValues:
             raise ValueError(f"Parameter {self.name} value ({value}) not in allowedValues.")
-        if self.minLength and len(value) < self.minLength:
+        if self.minLength is not None and len(value) < self.minLength:
             raise ValueError(
                 f"Value ({value}), with length {len(value)}, for parameter {self.name} value must be at least {self.minLength} characters."
             )
-        if self.maxLength and self.maxLength < len(value):
+        if self.maxLength is not None and self.maxLength < len(value):
             raise ValueError(
                 f"Value ({value}), with length {len(value)}, for parameter {self.name} value must be at most {self.maxLength} characters."
             )
@@ -2563,11 +2563,11 @@ class JobPathParameterDefinition(
             raise ValueError(f"Value ({value}) for parameter {self.name} must be string type.")
         if self.allowedValues and value not in self.allowedValues:
             raise ValueError(f"Parameter {self.name} value ({value}) not in allowedValues.")
-        if self.minLength and len(value) < self.minLength:
+        if self.minLength is not None and len(value) < self.minLength:
             raise ValueError(
                 f"Value ({value}), with length {len(value)}, for parameter {self.name} value must be at least {self.minLength} characters."
             )
-        if self.maxLength and self.maxLength < len(value):
+        if self.maxLength is not None and self.maxLength < len(value):
             raise ValueError(
                 f"Value ({value}), with length {len(value)}, for parameter {self.name} value must be at most {self.maxLength} characters."
             )
@@ -2817,11 +2817,11 @@ class JobIntParameterDefinition(NameIdentifierLengthMixin, OpenJDModel_v2023_09)
                 )
         if self.allowedValues and value not in self.allowedValues:
             raise ValueError(f"Parameter {self.name} value ({value}) not in allowedValues.")
-        if self.minValue and value < self.minValue:
+        if self.minValue is not None and value < self.minValue:
             raise ValueError(
                 f"Value ({value}) for parameter {self.name} must be at least {self.minValue}."
             )
-        if self.maxValue and self.maxValue < value:
+        if self.maxValue is not None and self.maxValue < value:
             raise ValueError(
                 f"Value ({value}) for parameter {self.name} must be at most {self.maxValue}."
             )
@@ -3037,11 +3037,11 @@ class JobFloatParameterDefinition(NameIdentifierLengthMixin, OpenJDModel_v2023_0
             raise ValueError(f"Value ({value}) for parameter {self.name} must be floating point.")
         if self.allowedValues and value not in self.allowedValues:
             raise ValueError(f"Parameter {self.name} value ({value}) not in allowedValues.")
-        if self.minValue and value < self.minValue:
+        if self.minValue is not None and value < self.minValue:
             raise ValueError(
                 f"Value ({value}) for parameter {self.name} must be at least {self.minValue}."
             )
-        if self.maxValue and self.maxValue < value:
+        if self.maxValue is not None and self.maxValue < value:
             raise ValueError(
                 f"Value ({value}) for parameter {self.name} must be at most {self.maxValue}."
             )
