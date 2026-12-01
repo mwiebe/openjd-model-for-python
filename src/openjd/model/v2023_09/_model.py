@@ -289,29 +289,127 @@ class CancelationMode(str, Enum):
 NotifyPeriodType = Annotated[int, Field(ge=1, le=600)]
 
 
+# The characters Template Schemas §7.5 counts as white space around a numeric
+# string: those with the Unicode White_Space property. ``str.strip()`` with no
+# argument would also strip U+001C to U+001F, which are not white space here.
+_NUMERIC_STRING_WHITE_SPACE = (
+    "\t\n\x0b\x0c\r \x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+_INT_STRING_RE = re.compile(r"([+-]?)([0-9]+)")
+
+_TIMEOUT_MAX = 2**63 - 1
+"""The largest action ``timeout``, 9223372036854775807 (2^63-1): the largest
+Expression Language ``int``, which ``WrappedAction.Timeout`` holds."""
+
+TimeoutType = Annotated[int, Field(ge=1, le=_TIMEOUT_MAX)]
+
+# More significant digits than any 64-bit integer has.
+_LONG_INT_STRING_DIGITS = 20
+# A stand-in for a number with that many digits: outside every range these
+# fields accept, on the side of its sign.
+_LONG_INT = 10 ** (_LONG_INT_STRING_DIGITS - 1)
+
+
+def _parse_int_string(value: str) -> Optional[int]:
+    """The integer an ``<intstring>`` denotes (Template Schemas §7.5): an
+    optional sign and base-10 ASCII digits, with white space around them
+    ignored. None when ``value`` is not one.
+
+    Python's ``int()`` is not used on the raw string because it also reads
+    digit separators (``"3_0"``) and non-ASCII digits. A number with
+    ``_LONG_INT_STRING_DIGITS`` or more significant digits is returned as
+    ±``_LONG_INT`` without being converted, because CPython refuses to convert
+    more than 4300 digits."""
+    match = _INT_STRING_RE.fullmatch(value.strip(_NUMERIC_STRING_WHITE_SPACE))
+    if match is None:
+        return None
+    sign, digits = match.groups()
+    significant = digits.lstrip("0") or "0"
+    if len(significant) >= _LONG_INT_STRING_DIGITS:
+        return -_LONG_INT if sign == "-" else _LONG_INT
+    return int(sign + significant)
+
+
+def _validate_posint_field(
+    v: Any,
+    info: ValidationInfo,
+    *,
+    field: str,
+    le: int,
+    min_msg: str,
+    max_msg: str,
+    fmtstring_needs_extension: bool,
+) -> Any:
+    """Shared validation for an action's ``timeout`` and a cancelation's
+    ``notifyPeriodInSeconds``: a ``<posinteger>`` or ``<posintstring>`` in
+    1 to ``le``, or a Format String when FEATURE_BUNDLE_1 allows one.
+
+    A string with no ``{{`` is a ``<posintstring>`` with or without the
+    extension. ``bool`` is refused even though it is an ``int`` subclass, and an
+    integral float or Decimal such as ``30.0`` is read as its integer. Any other
+    value is left for the field's type to accept or refuse.
+    """
+    if v is None:
+        return v
+    not_an_integer_msg = f"{field} must be a positive integer"
+    if isinstance(v, bool):
+        raise ValueError(not_an_integer_msg)
+    if isinstance(v, (bytes, bytearray)):
+        # The YAML loader reads a !!binary value as bytes; read it as its text.
+        try:
+            v = bytes(v).decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError(not_an_integer_msg)
+    if isinstance(v, str):
+        context = cast(Optional[ModelParsingContext], info.context)
+        if "{{" in v or (context is None and not isinstance(v, FormatString)):
+            # A str needs a parsing context to become a FormatString;
+            # validate_int_fmtstring_field reports one that has none.
+            if (
+                fmtstring_needs_extension
+                and context
+                and "FEATURE_BUNDLE_1" not in context.extensions
+            ):
+                raise ValueError(
+                    f"{field} as a format string requires the FEATURE_BUNDLE_1 extension."
+                )
+            return validate_int_fmtstring_field(v, ge=1, context=context)
+        parsed = _parse_int_string(v)
+        if parsed is None:
+            raise ValueError(not_an_integer_msg)
+        v = parsed
+    elif isinstance(v, float) and v.is_integer():
+        v = int(v)
+    elif isinstance(v, Decimal) and v.is_finite() and v == v.to_integral_value():
+        # Decimal("1E+3000000") would take minutes to convert.
+        if not v.is_zero() and v.adjusted() >= _LONG_INT_STRING_DIGITS - 1:
+            v = -_LONG_INT if v < 0 else _LONG_INT
+        else:
+            v = int(v)
+    if isinstance(v, int):
+        if v < 1:
+            raise ValueError(min_msg)
+        if v > le:
+            raise ValueError(max_msg)
+    return v
+
+
 def _validate_notify_period_value(
     v: Any, info: ValidationInfo
 ) -> Optional[Union[int, FormatString]]:
     """Shared notifyPeriodInSeconds validation for
     CancelationMethodNotifyThenTerminate and CancelationMethodDeferred."""
-    if v is None:
-        return v
-    context = cast(Optional[ModelParsingContext], info.context)
-    if isinstance(v, str):
-        if context and "FEATURE_BUNDLE_1" not in context.extensions:
-            # Try to parse as int, fail if not
-            try:
-                return int(v)
-            except ValueError:
-                raise ValueError(
-                    "notifyPeriodInSeconds as a format string requires the FEATURE_BUNDLE_1 extension."
-                )
-        return validate_int_fmtstring_field(v, ge=1, context=context)
-    if isinstance(v, int):
-        if v < 1 or v > 600:
-            raise ValueError("notifyPeriodInSeconds must be between 1 and 600")
-        return v
-    return v
+    return _validate_posint_field(
+        v,
+        info,
+        field="notifyPeriodInSeconds",
+        le=600,
+        min_msg="notifyPeriodInSeconds must be between 1 and 600",
+        max_msg="notifyPeriodInSeconds must be between 1 and 600",
+        fmtstring_needs_extension=True,
+    )
 
 
 class CancelationMethodNotifyThenTerminate(OpenJDModel_v2023_09):
@@ -596,7 +694,7 @@ class Action(OpenJDModel_v2023_09):
 
     command: CommandString
     args: Optional[ArgListType] = None
-    timeout: Optional[Union[PositiveInt, FormatString]] = None
+    timeout: Optional[Union[TimeoutType, FormatString]] = None
     cancelation: Optional[CancelationMethod] = None
 
     # A FormatString `timeout` is NOT resolved at job creation: it is carried
@@ -624,24 +722,15 @@ class Action(OpenJDModel_v2023_09):
     @field_validator("timeout", mode="before")
     @classmethod
     def _validate_timeout(cls, v: Any, info: ValidationInfo) -> Optional[Union[int, FormatString]]:
-        if v is None:
-            return v
-        context = cast(Optional[ModelParsingContext], info.context)
-        if isinstance(v, str):
-            if context and "FEATURE_BUNDLE_1" not in context.extensions:
-                # Try to parse as int, fail if not
-                try:
-                    return int(v)
-                except ValueError:
-                    raise ValueError(
-                        "timeout as a format string requires the FEATURE_BUNDLE_1 extension."
-                    )
-            return validate_int_fmtstring_field(v, ge=1, context=context)
-        if isinstance(v, int):
-            if v < 1:
-                raise ValueError("timeout must be a positive integer")
-            return v
-        return v
+        return _validate_posint_field(
+            v,
+            info,
+            field="timeout",
+            le=_TIMEOUT_MAX,
+            min_msg="timeout must be a positive integer",
+            max_msg=f"timeout must not exceed {_TIMEOUT_MAX}",
+            fmtstring_needs_extension=True,
+        )
 
 
 class StepActions(OpenJDModel_v2023_09):
@@ -1046,7 +1135,7 @@ class SimpleAction(OpenJDModel_v2023_09):
 
     script: DataString
     args: Optional[ArgListType] = None
-    timeout: Optional[Union[PositiveInt, FormatString]] = None
+    timeout: Optional[Union[TimeoutType, FormatString]] = None
     cancelation: Optional[CancelationMethod] = None
     let: Optional[list[str]] = None
 
@@ -1085,17 +1174,16 @@ class SimpleAction(OpenJDModel_v2023_09):
     @field_validator("timeout", mode="before")
     @classmethod
     def _validate_timeout(cls, v: Any, info: ValidationInfo) -> Optional[Union[int, FormatString]]:
-        if v is None:
-            return v
-        context = cast(Optional[ModelParsingContext], info.context)
-        if isinstance(v, str):
-            # SimpleAction always requires FEATURE_BUNDLE_1, so format strings are allowed
-            return validate_int_fmtstring_field(v, ge=1, context=context)
-        if isinstance(v, int):
-            if v < 1:
-                raise ValueError("timeout must be a positive integer")
-            return v
-        return v
+        # SimpleAction always requires FEATURE_BUNDLE_1, so format strings are allowed
+        return _validate_posint_field(
+            v,
+            info,
+            field="timeout",
+            le=_TIMEOUT_MAX,
+            min_msg="timeout must be a positive integer",
+            max_msg=f"timeout must not exceed {_TIMEOUT_MAX}",
+            fmtstring_needs_extension=False,
+        )
 
 
 class StepScript(OpenJDModel_v2023_09):
