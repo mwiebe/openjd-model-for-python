@@ -283,7 +283,10 @@ class TestRangeListElementLiteral:
     @pytest.mark.parametrize("value,expected", _ACCEPTED)
     def test_accepted(self, param_type: str, value: str, expected: int) -> None:
         template = _decode(_range_template(param_type, value))
+        # The template keeps the text; job creation reads it as the integer.
         assert template.steps[0].parameterSpace.taskParameterDefinitions[0].range == [1, value]
+        job = create_job(job_template=template, job_parameter_values={})
+        assert job.steps[0].parameterSpace.taskParameterDefinitions["F"].range == [1, expected]
 
     @pytest.mark.parametrize("param_type", _RANGE_TYPES)
     @pytest.mark.parametrize("value", _REFUSED)

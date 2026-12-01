@@ -82,35 +82,63 @@ def _decode(template: dict[str, Any]) -> Any:
     return decode_job_template(template=template, supported_extensions=["TASK_CHUNKING"])
 
 
-# Each field written as a string in a template.
+def _chunks(template: Any) -> Any:
+    return template.steps[0].parameterSpace.taskParameterDefinitions[0].chunks
+
+
+# Each field written as a string in a template, and how to read the value
+# it decoded to.
 _TEMPLATE_FIELDS = (
-    pytest.param(lambda v: _chunk_template({"defaultTaskCount": v}), id="defaultTaskCount"),
+    pytest.param(
+        lambda v: _chunk_template({"defaultTaskCount": v}),
+        lambda t: _chunks(t).defaultTaskCount,
+        id="defaultTaskCount",
+    ),
     pytest.param(
         lambda v: _chunk_template({"defaultTaskCount": 5, "targetRuntimeSeconds": v}),
+        lambda t: _chunks(t).targetRuntimeSeconds,
         id="targetRuntimeSeconds",
     ),
-    pytest.param(_range_template, id="range element"),
-    pytest.param(lambda v: _int_param_template({"default": v}), id="default"),
-    pytest.param(lambda v: _int_param_template({"minValue": v}), id="minValue"),
-    pytest.param(lambda v: _int_param_template({"minValue": -10, "maxValue": v}), id="maxValue"),
-    pytest.param(lambda v: _int_param_template({"allowedValues": [v]}), id="allowedValues"),
+    pytest.param(_range_template, None, id="range element"),
+    pytest.param(
+        lambda v: _int_param_template({"default": v}),
+        lambda t: t.parameterDefinitions[0].default,
+        id="default",
+    ),
+    pytest.param(
+        lambda v: _int_param_template({"minValue": v}),
+        lambda t: t.parameterDefinitions[0].minValue,
+        id="minValue",
+    ),
+    pytest.param(
+        lambda v: _int_param_template({"minValue": -10, "maxValue": v}),
+        lambda t: t.parameterDefinitions[0].maxValue,
+        id="maxValue",
+    ),
+    pytest.param(
+        lambda v: _int_param_template({"allowedValues": [v]}),
+        lambda t: t.parameterDefinitions[0].allowedValues[0],
+        id="allowedValues",
+    ),
 )
 
 
 class TestTemplateLiteral:
-    @pytest.mark.parametrize("template_of", _TEMPLATE_FIELDS)
+    @pytest.mark.parametrize("template_of,read", _TEMPLATE_FIELDS)
     @pytest.mark.parametrize("value", _REFUSED)
-    def test_refused(self, template_of: Any, value: str) -> None:
+    def test_refused(self, template_of: Any, read: Any, value: str) -> None:
         with pytest.raises(DecodeValidationError) as excinfo:
             _decode(template_of(value))
         assert str(excinfo.value) == (
             f"'jobtemplate-2023-09' failed checks: Cannot parse '{value}' as integer"
         )
 
-    @pytest.mark.parametrize("template_of", _TEMPLATE_FIELDS)
+    @pytest.mark.parametrize("template_of,read", _TEMPLATE_FIELDS)
     @pytest.mark.parametrize("value,expected", _ACCEPTED)
-    def test_accepted(self, template_of: Any, value: str, expected: int) -> None:
-        _decode(template_of(value))
+    def test_accepted(self, template_of: Any, read: Any, value: str, expected: int) -> None:
+        template = _decode(template_of(value))
+        if read is not None:
+            assert read(template) == expected
 
 
 class TestChunksResolved:
@@ -138,14 +166,19 @@ class TestChunksResolved:
     @pytest.mark.parametrize("field", ("defaultTaskCount", "targetRuntimeSeconds"))
     @pytest.mark.parametrize("value,expected", _ACCEPTED)
     def test_accepted(self, field: str, value: str, expected: int) -> None:
-        self._create(field, value)
+        job = self._create(field, value)
+        chunks = job.steps[0].parameterSpace.taskParameterDefinitions["F"].chunks
+        attribute = (
+            "default_task_count" if field == "defaultTaskCount" else "target_runtime_seconds"
+        )
+        assert getattr(chunks, attribute) == expected
 
 
 class TestIntJobParameterValue:
     @staticmethod
     def _preprocess(value: str) -> Any:
         return preprocess_job_parameters(
-            job_template=_decode(_int_param_template({})),
+            job_template=_decode(_int_param_template({"allowedValues": [3, 4]})),
             job_parameter_values={"N": value},
             job_template_dir=Path("/"),
             current_working_dir=Path("/"),
@@ -161,4 +194,5 @@ class TestIntJobParameterValue:
 
     @pytest.mark.parametrize("value,expected", _ACCEPTED)
     def test_accepted(self, value: str, expected: int) -> None:
-        self._preprocess(value)
+        # allowedValues is [3, 4], so the value is checked as the integer it reads as.
+        assert self._preprocess(value)["N"].value == str(expected)
