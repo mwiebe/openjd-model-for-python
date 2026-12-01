@@ -796,6 +796,8 @@ class RangeListIdentifierNodeIterator(NodeIterator):
         result[self._node.name] = ParameterValue(type=self._node.type, value=str(v))
 
 
+# A CONTIGUOUS chunk value, one `<N>-<M>` interval (Template Schemas §3.4.1.5).
+# Test it with fullmatch: a prefix match would accept "1-3,7".
 INTERVAL_RE = re.compile(r"\s*(-?[0-9]+)\s*-\s*(-?[0-9]+)\s*")
 
 
@@ -828,7 +830,7 @@ class RangeListIdentifierNode(Node):
             # The chunk must be an interval if the range constraint is CONTIGUOUS
             if (
                 self.range_constraint == TaskChunksRangeConstraint_2023_09.CONTIGUOUS
-                and not INTERVAL_RE.match(param.value)
+                and not INTERVAL_RE.fullmatch(param.value)
             ):
                 raise ValueError(
                     f"Parameter {self.name} of type {param.type.value} value {param.value} is not a contiguous interval like '1-5' as required by the chunk range constraint."
@@ -998,7 +1000,7 @@ class AdaptiveContiguousChunkIdentifierNode(Node):
                 f"Parameter {self.name} of type {param.type.value} does not match the parameter space type {self.type.name}."
             )
         # The chunk must be an interval if the range constraint is CONTIGUOUS
-        if not INTERVAL_RE.match(param.value):
+        if not INTERVAL_RE.fullmatch(param.value):
             raise ValueError(
                 f"Parameter {self.name} of type {param.type.value} value {param.value} is not a contiguous interval like '1-5' as required by the chunk range constraint."
             )

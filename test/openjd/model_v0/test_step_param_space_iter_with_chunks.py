@@ -177,8 +177,21 @@ PARAMETRIZE_CASES: tuple = (
         # Non-adaptive spreads out the chunks evenly
         ["1-9", "10-18", "19-27", "28-35"],  # [v for v in it]
         False,
-        ["1-35", "1-1", "35-35"],  # "v in it" returns True
-        ["0-0", "1", "35", "36-36", "0-35", "1-36"],  # "v in it" returns False
+        ["1-35", "1-1", "35-35", " 5 - 6 "],  # "v in it" returns True
+        [
+            "0-0",
+            "1",
+            "35",
+            "36-36",
+            "0-35",
+            "1-36",
+            # A CONTIGUOUS chunk is one <N>-<M> interval, nothing more
+            "1-3,7",
+            "5-5:1",
+            "5,6",
+            "1-9,10-18",
+            "5-6 x",
+        ],  # "v in it" returns False
         id="contig chunks, chunksize 10, range 1-35, non-adaptive",
     ),
     pytest.param(
@@ -246,6 +259,10 @@ PARAMETRIZE_CASES: tuple = (
             "-20,-19,-18,-15",
             "-20--25:-3",
             "--13",
+            # A CONTIGUOUS chunk is one <N>-<M> interval, nothing more
+            "-20--16,-10",
+            "-20--10:1",
+            "-20--19,-18",
         ],  # "v in it" returns False
         id="contig chunks, chunksize 5, negative frames, adaptive",
     ),
@@ -575,6 +592,39 @@ def test_adaptive_contiguous_chunked_iteration():
         next(it)
 
     assert it.chunks_parameter_name == "P1"
+
+
+@pytest.mark.parametrize("chunks_adaptive", [False, True])
+@pytest.mark.parametrize("value", ["1-3,7", "5-5:1", "5,6", "1-9,10-18"])
+def test_contiguous_chunk_must_be_one_interval(chunks_adaptive: bool, value: str) -> None:
+    # GIVEN
+    space = StepParameterSpace_2023_09(
+        taskParameterDefinitions={
+            "Param1": RangeExpressionTaskParameterDefinition_2023_09(
+                type=ParameterValueType.CHUNK_INT,
+                range="1-35",
+                chunks=TaskChunksDefinition_2023_09(
+                    defaultTaskCount=10,
+                    targetRuntimeSeconds=20 if chunks_adaptive else None,
+                    rangeConstraint=TaskChunksRangeConstraint_2023_09.CONTIGUOUS,
+                ),
+            )
+        }
+    )
+    it = StepParameterSpaceIterator(space=space)
+    assert it.chunks_adaptive == chunks_adaptive
+
+    # WHEN
+    with pytest.raises(ValueError) as excinfo:
+        it.validate_containment(
+            {"Param1": ParameterValue(type=ParameterValueType.CHUNK_INT, value=value)}
+        )
+
+    # THEN
+    assert str(excinfo.value) == (
+        f"Parameter Param1 of type CHUNK[INT] value {value} is not a contiguous interval"
+        " like '1-5' as required by the chunk range constraint."
+    )
 
 
 def test_adaptive_noncontiguous_chunked_iteration():

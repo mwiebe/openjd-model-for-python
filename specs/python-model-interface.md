@@ -1374,6 +1374,16 @@ chunking spreads the values left over across the chunks as v0's
 `divide_chunk_sizes` does: 10 values at 3 per chunk are chunks of 3, 2,
 3 and 2 values.
 
+`__contains__` and `validate_containment` accept a different set of
+chunk values than the v0 reference. v1 parses the value and compares
+values, not text. A static chunked space accepts only a chunk its
+iteration yields, however it is written, so `"5,6"` matches the chunk
+`5-6`. An adaptive one accepts any subset of the range under either
+`rangeConstraint`. v0 accepts any subset of the range, and under
+`CONTIGUOUS` only one `<N>-<M>` interval, the form Template Schemas
+§3.4.1.5 gives a `CONTIGUOUS` chunk, so it refuses `"5,6"`, `"5-5:1"`
+and `"1-3,7"`.
+
 ### `StepDependencyGraph`
 
 Step dependency graph for topological ordering.
