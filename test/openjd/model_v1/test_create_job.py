@@ -2141,6 +2141,59 @@ class TestJobEnvironmentResolvedValueCapsAtJobCreation:
         assert [str(a) for a in args] == ["{{Param.P}}"]
 
 
+class TestEnvironmentScriptLetOnCreatedJob:
+    """The job-time ``EnvironmentScript`` carries the environment's ``let``
+    bindings as written, under ``let`` and ``let_bindings``, like the
+    job-time ``StepScript``."""
+
+    @staticmethod
+    def _env(name: str, let: Optional[list[str]]) -> dict[str, Any]:
+        script: dict[str, Any] = {
+            "actions": {"onEnter": {"command": "echo", "args": ["{{x}}" if let else "hi"]}}
+        }
+        if let is not None:
+            script["let"] = let
+        return {"name": name, "script": script}
+
+    @classmethod
+    def _job(cls, let: Optional[list[str]]) -> Any:
+        decoded = decode_job_template(
+            template={
+                "specificationVersion": "jobtemplate-2023-09",
+                "name": "T",
+                "extensions": ["EXPR"],
+                "jobEnvironments": [cls._env("JobEnv", let)],
+                "steps": [
+                    {
+                        "name": "S",
+                        "stepEnvironments": [cls._env("StepEnv", let)],
+                        "script": {"actions": {"onRun": {"command": "echo"}}},
+                    }
+                ],
+            },
+            supported_extensions=["EXPR"],
+        )
+        return create_job(job_template=decoded, job_parameter_values={})
+
+    @staticmethod
+    def _scripts(job: Any) -> list[Any]:
+        environments = list(job.jobEnvironments or []) + list(job.steps[0].stepEnvironments or [])
+        assert len(environments) == 2
+        scripts = [env.script for env in environments]
+        assert all(s is not None for s in scripts)
+        return scripts
+
+    def test_let_bindings_in_both_spellings(self) -> None:
+        for script in self._scripts(self._job(["x = 1", "y = x + 1"])):
+            assert script.let == ["x = 1", "y = x + 1"]
+            assert script.let_bindings == ["x = 1", "y = x + 1"]
+
+    def test_let_is_none_without_bindings(self) -> None:
+        for script in self._scripts(self._job(None)):
+            assert script.let is None
+            assert script.let_bindings is None
+
+
 class TestFormatStringCapabilityNamesAtJobCreation:
     """Companion to ``test_parse.py::TestFormatStringCapabilityNames``. A capability
     ``name`` that depends on a job parameter is only fully known at job creation, so

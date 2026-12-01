@@ -732,10 +732,20 @@ env.variables               # Optional[dict[str, str]]
 ### `EnvironmentScript` / `EnvironmentActions`
 
 ```python
-env.script.actions.onEnter  # Optional[Action]
-env.script.actions.onExit   # Optional[Action]
-env.script.embeddedFiles    # Optional[list[EmbeddedFile]]
+env.script.actions.onEnter         # Optional[Action] (alias: on_enter)
+env.script.actions.onExit          # Optional[Action] (alias: on_exit)
+env.script.actions.onWrapEnvEnter  # Optional[Action] (alias: on_wrap_env_enter)
+env.script.actions.onWrapTaskRun   # Optional[Action] (alias: on_wrap_task_run)
+env.script.actions.onWrapEnvExit   # Optional[Action] (alias: on_wrap_env_exit)
+env.script.let                     # Optional[list[str]] (alias: let_bindings)
+env.script.embeddedFiles           # Optional[list[EmbeddedFile]] (alias: embedded_files)
 ```
+
+The three `onWrap*` hooks come from an environment that uses the
+`WRAP_ACTIONS` extension, which requires all three, so they are either
+all set or all `None`. The job carries them with their format strings
+unresolved, like every other action: `WrappedAction.*`, `WrappedEnv.Name`
+and `WrappedStep.Name` exist only when the session runs the hook.
 
 ### `EmbeddedFile`
 
