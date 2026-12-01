@@ -213,7 +213,8 @@ checked only at run time. A TEMPLATE-scope field, such as the job name or a
 step's `let`, reads a literal path as POSIX on every OS and evaluates it
 at decode, so
 `{{ bool(path("/tmp")) }}` as a job name fails (openjd-rs#611). The v0
-reference applies the same rule. One exception here: an environment
+reference applies the same rule at decode; its `create_job` resolves the
+job name in the host's path format. One exception here: an environment
 `variables` value whose type is `noreturn`, such as `{{ bool(path("/tmp"))
 }}`, fails at decode with `Cannot coerce noreturn to string`, while the
 same expression in `args` or embedded-file `data` decodes; v0 decodes all

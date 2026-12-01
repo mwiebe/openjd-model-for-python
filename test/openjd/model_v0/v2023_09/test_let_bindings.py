@@ -278,6 +278,22 @@ class TestHostContextScope:
         }
         _decode(template)
 
+    def test_the_template_scope_check_reads_posix(self):
+        from openjd.expr import PathFormat
+        from openjd.model._format_strings._expr_support import (
+            _static_validation_path_format,
+        )
+
+        assert _static_validation_path_format(template_scope=True) is PathFormat.POSIX
+        assert _static_validation_path_format(template_scope=False) is None
+
+    def test_a_typed_literal_path_in_job_name_is_read_as_posix_on_every_os(self):
+        template = _job(
+            [{"name": "S", "script": _onrun("hi")}],
+            params=[{"name": "I", "type": "INT", "default": 1}],
+        ) | {"name": '{{ path("//server/share/x").parts[2] if Param.I > 0 else "n" }}'}
+        _decode(template)
+
     def test_a_host_context_function_in_job_name_is_reported_once(self):
         template = _job([{"name": "S", "script": _onrun("hi")}]) | {
             "name": "{{ apply_path_mapping('/x') }}"
