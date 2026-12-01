@@ -412,9 +412,144 @@ _ALLOWED_VALUES_TYPES: list[tuple[str, list[list[Any]]]] = [
 ]
 
 
+def _preprocess_allowed_values(
+    param_type: str, value_lists: list[Optional[list[Any]]], value: str
+) -> dict[str, Any]:
+    """Merge one definition of ``Foo`` per value list (environment templates in order, then the
+    job template last; ``None`` means no allowedValues) and preprocess ``Foo=value``."""
+
+    def definition(values: Optional[list[Any]]) -> dict[str, Any]:
+        param: dict[str, Any] = {"name": "Foo", "type": param_type}
+        if values is not None:
+            param["allowedValues"] = values
+        return param
+
+    envs = [
+        decode_environment_template(
+            template={
+                "specificationVersion": "environment-2023-09",
+                "parameterDefinitions": [definition(values)],
+                "environment": {"name": f"Env{i}", **BASIC_ENVIRONMENT_TEMPLATE_ACTION_2023_09},
+            },
+        )
+        for i, values in enumerate(value_lists[:-1])
+    ]
+    job_template = decode_job_template(
+        template={
+            "specificationVersion": "jobtemplate-2023-09",
+            "name": "Job",
+            "parameterDefinitions": [definition(value_lists[-1])],
+            "steps": [BASIC_JOB_TEMPLATE_STEP_2023_09],
+        },
+    )
+    return preprocess_job_parameters(
+        job_template=job_template,
+        environment_templates=envs,
+        job_parameter_values={"Foo": value},
+        job_template_dir="/tmp",
+        current_working_dir="/tmp",
+    )
+
+
 class TestPreprocessAllowedValuesManyDefinitions_v2023_09:
     """The running intersection of allowedValues stays empty once it is empty, however many
     definitions follow it."""
+
+    @pytest.mark.parametrize(
+        "param_type, value_lists, value, shown",
+        [
+            pytest.param("INT", [[1, 2], [3], None], "3", "3", id="INT"),
+            pytest.param("FLOAT", [["1.5", "2.5"], ["3.5"], None], "3.5", "3.5", id="FLOAT"),
+            pytest.param("STRING", [["a", "b"], ["c"], None], "c", "'c'", id="STRING"),
+            pytest.param("PATH", [["/a", "/b"], ["/c"], None], "/c", "'/c'", id="PATH"),
+        ],
+    )
+    def test_empty_intersection_then_unconstrained(
+        self, param_type: str, value_lists: list[Optional[list[Any]]], value: str, shown: str
+    ) -> None:
+        # WHEN
+        with pytest.raises(DecodeValidationError) as excinfo:
+            _preprocess_allowed_values(param_type, value_lists, value)
+
+        # THEN
+        assert str(excinfo.value) == (
+            f"Parameter 'Foo': merged {param_type} allowedValues have no common values\n"
+            f"Parameter 'Foo': value {shown} is not in allowed values"
+        )
+
+    @pytest.mark.parametrize(
+        "param_type, value_lists, value, shown",
+        [
+            pytest.param(
+                "INT", [[10, 20, 30, 40], [20, 30, 40], None, [30, 40, 50]], "20", "20", id="INT"
+            ),
+            pytest.param(
+                "FLOAT",
+                [["1.5", "2.5", "3.5"], None, ["2.5", "3.5"], ["3.5", "4.5"]],
+                "2.5",
+                "2.5",
+                id="FLOAT",
+            ),
+            pytest.param(
+                "STRING",
+                [["a", "b", "c", "d"], ["b", "c", "d"], ["c", "d", "e"], None],
+                "b",
+                "'b'",
+                id="STRING",
+            ),
+            pytest.param(
+                "PATH",
+                [None, ["/a", "/b", "/c"], ["/b", "/c"], ["/c", "/d"]],
+                "/b",
+                "'/b'",
+                id="PATH",
+            ),
+        ],
+    )
+    def test_nonempty_intersection_refuses_value_outside_it(
+        self, param_type: str, value_lists: list[Optional[list[Any]]], value: str, shown: str
+    ) -> None:
+        # GIVEN: a value in some of the lists, but not in their intersection.
+        # WHEN
+        with pytest.raises(DecodeValidationError) as excinfo:
+            _preprocess_allowed_values(param_type, value_lists, value)
+
+        # THEN
+        assert str(excinfo.value) == f"Parameter 'Foo': value {shown} is not in allowed values"
+
+    @pytest.mark.parametrize(
+        "param_type, value_lists, value",
+        [
+            pytest.param(
+                "INT", [[10, 20, 30, 40], [20, 30, 40], None, [30, 40, 50]], "40", id="INT"
+            ),
+            pytest.param(
+                "FLOAT",
+                [["1.5", "2.5", "3.5"], None, ["2.5", "3.5"], ["3.5", "4.5"]],
+                "3.5",
+                id="FLOAT",
+            ),
+            pytest.param(
+                "STRING",
+                [["a", "b", "c", "d"], ["b", "c", "d"], ["c", "d", "e"], None],
+                "d",
+                id="STRING",
+            ),
+            pytest.param(
+                "PATH", [None, ["/a", "/b", "/c"], ["/b", "/c"], ["/c", "/d"]], "/c", id="PATH"
+            ),
+        ],
+    )
+    def test_nonempty_intersection_accepts_value(
+        self, param_type: str, value_lists: list[Optional[list[Any]]], value: str
+    ) -> None:
+        # WHEN
+        result = _preprocess_allowed_values(param_type, value_lists, value)
+
+        # THEN
+        assert list(result) == ["Foo"]
+        assert result["Foo"].type.name == param_type
+        assert result["Foo"].value == value
 
     @pytest.mark.parametrize(
         "param_type, value_lists, value, shown",
