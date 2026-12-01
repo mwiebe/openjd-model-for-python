@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Regenerate the _openjd_rs.pyi type stub from Rust source.
 # Requires: pyo3-stub-gen annotations on all #[pyclass]/#[pyfunction]/#[pymethods],
-# a Python 3 with black installed (the version requirements-testing.txt pins),
+# a Python 3.10+ with black installed (the version requirements-testing.txt pins),
 # and that Python's shared libpython for the stub_gen binary to link against.
 #
 # Usage:

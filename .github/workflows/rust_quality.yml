@@ -194,6 +194,9 @@ jobs:
       # fails on any difference from the committed stub.
       - name: Check src/openjd/_openjd_rs.pyi
         shell: bash
+        env:
+          # A uv-managed Python ships a shared libpython for stub_gen to link.
+          UV_PYTHON_PREFERENCE: only-managed
         run: |
           black_req="$(grep -E '^black\b' requirements-testing.txt)"
           uv run --no-project --python 3.12 --with "$black_req" \

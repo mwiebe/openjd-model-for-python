@@ -122,7 +122,7 @@ When reviewing `rust-bindings/src/<component>/`, the agent **MUST** check the fo
 - **`#[pyclass]` constructor signatures**: Python `__init__` signatures must match what the spec advertises. Look for `#[pyo3(signature = ...)]` mismatches against `text_signature` and the spec.
 - **`Py<T>` lifetime correctness**: Make sure objects passed across the boundary are not reborrowed in ways that cause `BorrowMutError` or use-after-free in PyO3 0.20+ semantics.
 - **ABI3 compatibility**: `Cargo.toml` declares `abi3-py310`. Any binding code that uses Python C API features beyond ABI3 will fail at compile time on a strict ABI3 build — but check that there are no quietly-leaked feature flags.
-- **Stub generation**: `cargo run --bin stub_gen` produces `src/openjd/_openjd_rs.pyi`. This file **MUST** match the bindings; if it has drifted, regenerate it during the evaluation.
+- **Stub generation**: `scripts/generate_stubs.sh` (`hatch run stubs`) produces `src/openjd/_openjd_rs.pyi`, and `hatch run stubs-check` fails if the committed stub differs from a fresh generation. This file **MUST** match the bindings; if it has drifted, regenerate it during the evaluation.
 
 ### Evaluation Procedure
 

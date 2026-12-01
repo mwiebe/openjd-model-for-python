@@ -31,7 +31,8 @@ lint = [
 ]
 # Rewrite src/openjd/_openjd_rs.pyi from the bindings (`stubs`), or fail if
 # it differs from a fresh generation (`stubs-check`). Both build the
-# stub_gen binary, so they need the Rust toolchain.
+# stub_gen binary, so they need the Rust toolchain, and both run a bash
+# script, so they need bash on PATH (CI runs the check on Linux).
 stubs = "PYTHON=python bash scripts/generate_stubs.sh"
 stubs-check = "PYTHON=python bash scripts/generate_stubs.sh --check"
 
