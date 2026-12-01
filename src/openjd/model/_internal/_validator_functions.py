@@ -27,8 +27,7 @@ def int_string_parts(value: str) -> Optional[tuple[str, str]]:
     zeros, so zero is ``"0"``. None when ``value`` is not one.
 
     Python's ``int()`` is not used on the raw string because it also reads
-    digit separators (``"3_0"``) and non-ASCII digits, and strips U+001C to
-    U+001F.
+    digit separators (``"3_0"``) and non-ASCII digits.
     """
     match = _INT_STRING_RE.fullmatch(value.strip(NUMERIC_STRING_WHITE_SPACE))
     if match is None:
@@ -67,10 +66,12 @@ def read_resolved_int_string(value: Any) -> Any:
     validators.
 
     A resolved value is text, so a whole-number FLOAT value arrives spelled as
-    a float, such as ``"3.0"``. That is read as its integer, as openjd-rs reads
-    a whole-number FLOAT value here. The text does not say what type the value
-    had, so a STRING value ``"3.0"`` is read the same way, which openjd-rs
-    refuses.
+    it was written, such as ``"3.0"``. Base-10 digits followed by a decimal
+    point and zeros are read as their integer; openjd-rs reads any
+    whole-number FLOAT value here, which also covers spellings such as
+    ``"1e3"`` and ``"3."`` that this refuses. The text does not say what type
+    the value had, so a STRING value ``"3.0"`` is read like a FLOAT value,
+    where openjd-rs refuses it.
     """
     if type(value) is str:
         parsed = parse_int_string(value)

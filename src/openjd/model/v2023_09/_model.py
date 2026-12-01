@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 from enum import Enum
 from graphlib import CycleError, TopologicalSorter
 from typing import Any, ClassVar, Literal, Optional, Type, Union, cast, Iterable
+from collections.abc import Mapping
 from typing_extensions import Annotated, Self
 
 from pydantic import (
@@ -2780,7 +2781,7 @@ class JobIntParameterDefinition(NameIdentifierLengthMixin, OpenJDModel_v2023_09)
         if value is None:
             raise ValueError(_ALLOWED_VALUES_NONE_ERROR)
 
-        if isinstance(value, (str, bytes, dict)) or not isinstance(value, Iterable):
+        if isinstance(value, (str, bytes, bytearray, Mapping)) or not isinstance(value, Iterable):
             # Not a list; pydantic refuses it.
             return value
         errors = list[InitErrorDetails]()

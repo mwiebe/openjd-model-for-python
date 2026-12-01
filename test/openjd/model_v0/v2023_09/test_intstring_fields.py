@@ -359,15 +359,29 @@ class TestIntJobParameterDefinition:
             f"parameterDefinitions[0] -> INT -> allowedValues[3]:\n\t{_PYDANTIC_INT_MSG}"
         )
 
-    @pytest.mark.parametrize("value", (3, "3", True, {"a": 1}))
+    @pytest.mark.parametrize("value", (3, "3", True, {"a": 1}, {True: 1}))
     def test_allowed_values_not_a_list(self, value: Any) -> None:
         assert _decode_error(_int_param_template({"allowedValues": value})) == (
             "1 validation errors for JobTemplate\n"
             "parameterDefinitions[0] -> INT -> allowedValues:\n\tInput should be a valid list"
         )
 
+    @pytest.mark.parametrize("value", (b"3", bytearray(b"3"), {"3": 1}))
+    def test_allowed_values_not_a_list_constructed(self, value: Any) -> None:
+        with pytest.raises(ValidationError) as excinfo:
+            JobIntParameterDefinition(name="N", type=JobParameterType.INT, allowedValues=value)
+        assert [(e["loc"], e["msg"]) for e in excinfo.value.errors()] == [
+            (("allowedValues",), "Input should be a valid list")
+        ]
+
     @pytest.mark.parametrize("field", _INT_PARAM_FIELDS)
-    @pytest.mark.parametrize("value", ("1" * 5000, " -" + "1" * 4301 + " "))
+    @pytest.mark.parametrize(
+        "value",
+        (
+            pytest.param("1" * 5000, id="5000 digits"),
+            pytest.param(" -" + "1" * 4301 + " ", id="sign, white space and 4301 digits"),
+        ),
+    )
     def test_more_digits_than_int_converts(self, field: str, value: str) -> None:
         loc = f"{field}[0]" if field == "allowedValues" else field
         assert _decode_error(_int_param_template(self._fields(field, value))) == (
