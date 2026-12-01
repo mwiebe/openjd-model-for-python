@@ -487,6 +487,38 @@ class TestPickle:
         assert b"TemplateStepDependency" in data
 
 
+class TestConstructorSignaturesTypeCheck:
+    """Keyword arguments the bindings accept, called the way the stub types
+    them. These functions are annotated so that ``hatch run typing`` checks
+    their bodies against ``_openjd_rs.pyi``: a call that runs must also
+    type-check."""
+
+    def test_environment_actions_wrap_hooks(self) -> None:
+        enter = Action(command=FormatString("enter"))
+        task = Action(command=FormatString("task"))
+        leave = Action(command=FormatString("leave"))
+        snake = EnvironmentActions(
+            on_wrap_env_enter=enter, on_wrap_task_run=task, on_wrap_env_exit=leave
+        )
+        camel = EnvironmentActions(onWrapEnvEnter=enter, onWrapTaskRun=task, onWrapEnvExit=leave)
+        for actions in (snake, camel):
+            wrap_enter = actions.on_wrap_env_enter
+            wrap_task = actions.on_wrap_task_run
+            wrap_exit = actions.on_wrap_env_exit
+            assert wrap_enter is not None and wrap_enter.command.raw() == "enter"
+            assert wrap_task is not None and wrap_task.command.raw() == "task"
+            assert wrap_exit is not None and wrap_exit.command.raw() == "leave"
+            assert actions.onWrapEnvEnter is not None
+            assert actions.onWrapTaskRun is not None
+            assert actions.onWrapEnvExit is not None
+            assert actions.on_enter is None and actions.on_exit is None
+
+    def test_embedded_file_filename_is_a_str(self) -> None:
+        ef = EmbeddedFile(name="f", type="TEXT", filename="run.sh", data=FormatString("x"))
+        filename: str | None = ef.filename
+        assert filename == "run.sh"
+
+
 class TestCapabilityNameIsAFormatString:
     """``template::AmountRequirement::name`` and
     ``template::AttributeRequirement::name`` became ``FormatString`` in openjd-model

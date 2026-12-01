@@ -152,6 +152,53 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  stub_check:
+    name: _openjd_rs.pyi matches a fresh generation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout openjd-model-for-python
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.branch || inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Compute rustc hash
+        id: rustc
+        shell: bash
+        run: echo "hash=$(rustc --version --verbose | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      # Restore-only: rust_quality(ubuntu) owns the cache write.
+      - name: Restore Cargo cache (read-only)
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-ubuntu-latest-${{ steps.rustc.outputs.hash }}-${{ hashFiles('Cargo.lock', 'rust-bindings/Cargo.toml') }}
+          restore-keys: |
+            cargo-ubuntu-latest-${{ steps.rustc.outputs.hash }}-
+            cargo-ubuntu-latest-
+
+      # Builds the stub_gen binary, regenerates the stub in a temporary
+      # directory with the black that requirements-testing.txt pins, and
+      # fails on any difference from the committed stub.
+      - name: Check src/openjd/_openjd_rs.pyi
+        shell: bash
+        run: |
+          black_req="$(grep -E '^black\b' requirements-testing.txt)"
+          uv run --no-project --python 3.12 --with "$black_req" \
+            bash -c 'PYTHON=python bash scripts/generate_stubs.sh --check'
+
   cargo_deny:
     name: cargo-deny (licenses, advisories, bans, sources)
     runs-on: ubuntu-latest

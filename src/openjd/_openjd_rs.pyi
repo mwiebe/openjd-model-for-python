@@ -117,6 +117,7 @@ __all__ = [
     "TypeCode",
     "ValidationContext",
     "WindowsSessionUser",
+    "build_symbol_table",
     "create_environment",
     "create_job",
     "decode_environment_template",
@@ -127,6 +128,7 @@ __all__ = [
     "escape_format_string",
     "evaluate_expression",
     "evaluate_let_bindings",
+    "job_parameter_type_expr_spec",
     "merge_job_parameter_definitions",
     "parse_expression",
     "preprocess_job_parameters",
@@ -364,14 +366,14 @@ class CallerLimits:
     def __repr__(self) -> builtins.str: ...
     def __reduce__(self) -> tuple[typing.Any, tuple]:
         r"""
-        Pickle support — round-trips through `__init__` with all six
+        Pickle support — round-trips through `__init__` with all ten
         optional fields as keyword arguments.
         """
 
     def __eq__(self, other: CallerLimits) -> builtins.bool:
         r"""
         Structural equality — required by the pickle round-trip
-        contract. Compares all six fields; the underlying
+        contract. Compares all ten fields; the underlying
         `CallerLimits` upstream doesn't derive `PartialEq`, so we
         implement equality field-by-field at the binding boundary.
         """
@@ -485,7 +487,7 @@ class EmbeddedFile:
         *,
         name: builtins.str,
         type: builtins.str,
-        filename: typing.Optional[FormatString] = None,
+        filename: typing.Optional[builtins.str] = None,
         data: typing.Optional[FormatString] = None,
         runnable: typing.Optional[builtins.bool] = None,
         endOfLine: typing.Optional[builtins.str] = None,
@@ -817,9 +819,7 @@ class ExprType:
         copy is shared with other objects.
         """
 
-    def __reduce__(
-        self,
-    ) -> tuple[typing.Any, tuple[builtins.str, builtins.list[ExprType]]]:
+    def __reduce__(self) -> tuple[typing.Any, tuple[builtins.str, builtins.list[ExprType]]]:
         r"""
         Pickle support — reduces to the type code's name and the type
         parameters, which pickle the same way, so a type of any depth
@@ -892,7 +892,8 @@ class ExprValue:
 
         The reducer encodes:
         - the native Python value (`item()`)
-        - the type name (e.g. `"int"`, `"list[path]"`)
+        - the `ExprType`, rather than its string, which parses at most 11
+          deep
         - for path / list-of-path values, the path format
 
         For `Unresolved(t)` values we use `ExprValue.unresolved(t)` instead.
@@ -1895,6 +1896,23 @@ class ParsedExpression:
     @property
     def expr(self) -> builtins.str: ...
     def __repr__(self) -> builtins.str: ...
+    def evaluate(
+        self,
+        *,
+        values: typing.Optional[typing.Any] = None,
+        profile: typing.Optional[ExprProfile] = None,
+        target_type: typing.Optional[ExprType] = None,
+        path_format: typing.Optional[PathFormat] = None,
+        memory_limit: typing.Optional[builtins.int] = None,
+        operation_limit: typing.Optional[builtins.int] = None,
+    ) -> ExprValue:
+        r"""
+        Evaluate the expression and return the resulting :class:`ExprValue`.
+
+        Use :meth:`evaluate_with_metrics` instead when you also need the
+        resource-usage counters (peak memory, operation count).
+        """
+
     def typecheck(
         self,
         *,
@@ -1914,23 +1932,6 @@ class ParsedExpression:
         tells a type error from a runtime-dependent value without reading the
         message. ``path_format`` is the format a literal path is read in, as
         for :meth:`evaluate`; it defaults to the host's.
-        """
-
-    def evaluate(
-        self,
-        *,
-        values: typing.Optional[typing.Any] = None,
-        profile: typing.Optional[ExprProfile] = None,
-        target_type: typing.Optional[ExprType] = None,
-        path_format: typing.Optional[PathFormat] = None,
-        memory_limit: typing.Optional[builtins.int] = None,
-        operation_limit: typing.Optional[builtins.int] = None,
-    ) -> ExprValue:
-        r"""
-        Evaluate the expression and return the resulting :class:`ExprValue`.
-
-        Use :meth:`evaluate_with_metrics` instead when you also need the
-        resource-usage counters (peak memory, operation count).
         """
 
     def evaluate_with_metrics(
@@ -2614,8 +2615,9 @@ class StepParameterSpaceIterator:
         `CHUNK[INT]` parameter and turns adaptive chunking off, so a chunked space
         can be walked at a caller-chosen granularity. Pass `1` to iterate individual
         tasks. Ignored when the space has no chunked parameter, matching the
-        pure-Python reference -- though a non-positive value is still rejected in
-        that case.
+        pure-Python reference — though a non-positive value is still rejected in
+        that case, since validating an argument is cheaper to reason about than
+        silently discarding a bad one.
 
         Without this, a statically chunked space could only be walked at the
         template's own chunk size: `chunks_default_task_count` is settable for
@@ -2999,7 +3001,7 @@ class TemplateEmbeddedFile:
     @property
     def type(self) -> builtins.str: ...
     @property
-    def filename(self) -> typing.Optional[FormatString]: ...
+    def filename(self) -> typing.Optional[builtins.str]: ...
     @property
     def data(self) -> typing.Optional[FormatString]: ...
     @property
@@ -3013,7 +3015,7 @@ class TemplateEmbeddedFile:
         *,
         name: builtins.str,
         type: builtins.str,
-        filename: typing.Optional[FormatString] = None,
+        filename: typing.Optional[builtins.str] = None,
         data: typing.Optional[FormatString] = None,
         runnable: typing.Optional[builtins.bool] = None,
         end_of_line: typing.Optional[builtins.str] = None,
@@ -3052,13 +3054,31 @@ class TemplateEnvironmentActions:
     def on_exit(self) -> typing.Optional[TemplateAction]: ...
     @property
     def onExit(self) -> typing.Optional[TemplateAction]: ...
+    @property
+    def on_wrap_env_enter(self) -> typing.Optional[TemplateAction]: ...
+    @property
+    def onWrapEnvEnter(self) -> typing.Optional[TemplateAction]: ...
+    @property
+    def on_wrap_task_run(self) -> typing.Optional[TemplateAction]: ...
+    @property
+    def onWrapTaskRun(self) -> typing.Optional[TemplateAction]: ...
+    @property
+    def on_wrap_env_exit(self) -> typing.Optional[TemplateAction]: ...
+    @property
+    def onWrapEnvExit(self) -> typing.Optional[TemplateAction]: ...
     def __new__(
         cls,
         *,
         on_enter: typing.Optional[TemplateAction] = None,
         on_exit: typing.Optional[TemplateAction] = None,
+        on_wrap_env_enter: typing.Optional[TemplateAction] = None,
+        on_wrap_task_run: typing.Optional[TemplateAction] = None,
+        on_wrap_env_exit: typing.Optional[TemplateAction] = None,
         onEnter: typing.Optional[TemplateAction] = None,
         onExit: typing.Optional[TemplateAction] = None,
+        onWrapEnvEnter: typing.Optional[TemplateAction] = None,
+        onWrapTaskRun: typing.Optional[TemplateAction] = None,
+        onWrapEnvExit: typing.Optional[TemplateAction] = None,
     ) -> TemplateEnvironmentActions:
         r"""
         Construct an ``EnvironmentActions``. Accepts either snake-case
@@ -3711,6 +3731,24 @@ def _reconstruct_serialized_symtab(json: builtins.str) -> SerializedSymbolTable:
     can be reconstructed across interpreter sessions.
     """
 
+def build_symbol_table(
+    values: dict,
+    types: typing.Optional[dict] = None,
+    *,
+    path_format: typing.Optional[PathFormat] = None,
+) -> SymbolTable:
+    r"""
+    Build a typed :class:`SymbolTable` from a flat dotted-key value map and an
+    optional per-key EXPR type-spec map, coercing string values to their
+    declared type and nesting dotted keys (``"Param.Frame"``) into subtables.
+
+    ``values`` maps dotted symbol names to their (typically string) values, as
+    the v0 model stores them. ``types`` maps the same dotted names to EXPR
+    type spec strings (``"int"``, ``"list[int]"``, ``"path"``, …); names absent
+    from ``types`` are inferred from the value. ``path_format`` controls how
+    PATH-typed values are interpreted (defaults to the host OS).
+    """
+
 def create_environment(env_template: EnvironmentTemplate) -> Environment:
     r"""
     Convert a template `EnvironmentTemplate` into a job-side `Environment` with
@@ -3891,15 +3929,6 @@ def deserialize_step(step_dict: dict) -> Step:
     """
 
 def escape_format_string(value: builtins.str) -> builtins.str: ...
-def job_parameter_type_expr_spec(
-    type_name: builtins.str,
-) -> typing.Optional[builtins.str]: ...
-def build_symbol_table(
-    values: builtins.dict,
-    types: typing.Optional[builtins.dict] = None,
-    *,
-    path_format: typing.Optional[PathFormat] = None,
-) -> SymbolTable: ...
 def evaluate_expression(
     expr: builtins.str,
     *,
@@ -3928,6 +3957,17 @@ def evaluate_let_bindings(
     for the budgets to bound every evaluation uniformly. The other
     ``CallerLimits`` fields have no meaning for a let binding and are
     ignored. Omitting it uses the spec-recommended defaults.
+    """
+
+def job_parameter_type_expr_spec(type_name: builtins.str) -> typing.Optional[builtins.str]:
+    r"""
+    Map an OpenJD job-parameter type spec name (e.g. ``"INT"``, ``"LIST[INT]"``,
+    ``"RANGE_EXPR"``; case-insensitive) to its EXPR type spec string
+    (``"int"``, ``"list[int]"``, ``"range_expr"``), or ``None`` when the name is
+    not a recognized job-parameter type. Single-sources both the
+    (case-insensitive) type-name parsing and the OpenJD-type -> EXPR-type
+    mapping in the Rust ``openjd-model`` crate so the Python model does not
+    hand-maintain a parallel table.
     """
 
 def merge_job_parameter_definitions(

@@ -29,6 +29,10 @@ lint = [
   "style",
   "typing",
 ]
+# Fails if src/openjd/_openjd_rs.pyi differs from what
+# scripts/generate_stubs.sh produces. Builds the stub_gen binary, so it
+# needs the Rust toolchain.
+stubs-check = "PYTHON=python bash scripts/generate_stubs.sh --check"
 
 [[envs.all.matrix]]
 python = ["3.10", "3.11", "3.12"]

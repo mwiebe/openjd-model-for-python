@@ -21,9 +21,10 @@ See [README.md](README.md) for user-facing documentation and [DEVELOPMENT.md](DE
 # that injects a VCS-derived version — see _build_backend.py).
 python scripts/maturin_build.py develop --manifest-path rust-bindings/Cargo.toml
 
-# Same, but also rebuild the .pyi type stub (needs the patched stub-gen tool).
-python scripts/maturin_build.py develop --features stub-gen --manifest-path rust-bindings/Cargo.toml
-scripts/generate_stubs.sh
+# Rebuild the .pyi type stub from the bindings. The script builds the
+# stub_gen binary itself and needs black (the hatch env has it).
+scripts/generate_stubs.sh               # Rewrites src/openjd/_openjd_rs.pyi
+hatch run stubs-check                   # Fails if the committed stub differs from a fresh generation
 
 hatch run test                          # Full suite — enforces the 94% coverage gate
 hatch run test-subset test/openjd/expr  # One subtree — measures coverage but doesn't enforce the gate
@@ -200,7 +201,7 @@ Items the `eval-bindings` skill checks; these are the recurring sources of behav
 - **GIL handling** — long-running Rust calls (sessions subprocess wait, large template parses) should release the GIL via `Python::allow_threads`. Holding the GIL across blocking I/O blocks every other Python thread.
 - **`#[pyclass]` constructor signatures** — Python `__init__` signatures must match what the spec advertises. Keep `#[pyo3(signature = ...)]` aligned with `text_signature` and the spec.
 - **ABI3 compatibility** — `Cargo.toml` declares `abi3-py310`. Don't introduce code that uses Python C-API features beyond ABI3.
-- **Stub generation** — `scripts/generate_stubs.sh` runs the `stub_gen` binary and produces `src/openjd/_openjd_rs.pyi`. The stub must match the bindings; regenerate it whenever you change a public symbol's signature.
+- **Stub generation** — `scripts/generate_stubs.sh` runs the `stub_gen` binary and produces `src/openjd/_openjd_rs.pyi`. The stub must match the bindings; regenerate it whenever you change a public symbol's signature. `scripts/generate_stubs.sh --check` (`hatch run stubs-check`, and the `stub_check` CI job) fails when the committed stub differs from a fresh generation.
 
 ### Coding Style
 
@@ -216,7 +217,7 @@ PRs run these checks (all must pass):
 | Workflow | What it does |
 |----------|--------------|
 | **Code Quality** (`code_quality.yml`) | Python build + tests on `{ubuntu, windows, macos} × {3.10, 3.11, 3.12, 3.13, 3.14}`. Uses the shared `OpenJobDescription/.github` reusable workflow, which runs `hatch run lint`, `hatch run typing`, and `hatch run test`. Transitively builds the Rust extension via the `maturin develop` step in `hatch.toml`. |
-| **Rust Quality** (`rust_quality.yml`) | `cargo build --all-targets`, `cargo clippy --all-targets -- -D warnings` (hard gate), `cargo test`, and `cargo test --doc` against `rust-bindings/`. Runs on `{ubuntu, windows, macos}`. Resolves `openjd-*` dependencies from crates.io at the versions pinned in `rust-bindings/Cargo.toml`. |
+| **Rust Quality** (`rust_quality.yml`) | `cargo build --all-targets`, `cargo clippy --all-targets -- -D warnings` (hard gate), `cargo test`, and `cargo test --doc` against `rust-bindings/`. Runs on `{ubuntu, windows, macos}`. Its `stub_check` job (ubuntu) fails if `_openjd_rs.pyi` differs from a fresh `scripts/generate_stubs.sh`. Resolves `openjd-*` dependencies from crates.io at the versions pinned in `rust-bindings/Cargo.toml`. |
 | **CodeQL** (`codeql.yml`) | GitHub's static analysis. |
 | **PR opened/responded/auto_approve/stale_prs_and_issues/record_pr** | Repo housekeeping; not relevant to code changes. |
 | **Release Bump / Release Publish** (`release_bump.yml`, `release_publish.yml`) | Driven by python-semantic-release; only run on `mainline`/`release` branches. |
@@ -233,11 +234,11 @@ cargo test   --manifest-path rust-bindings/Cargo.toml
 If you've changed a public binding signature, also regenerate the stubs:
 
 ```bash
-python scripts/maturin_build.py develop --features stub-gen --manifest-path rust-bindings/Cargo.toml
 scripts/generate_stubs.sh
 ```
 
-and commit the resulting `src/openjd/_openjd_rs.pyi`.
+and commit the resulting `src/openjd/_openjd_rs.pyi`. CI's `stub_check` job runs
+`scripts/generate_stubs.sh --check` and fails if it differs.
 
 ## Releasing
 
