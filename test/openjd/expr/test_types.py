@@ -2,7 +2,7 @@
 
 import pytest
 
-from openjd.expr import ExprValue, ExprType, ExpressionError, TypeCode
+from openjd.expr import ExprValue, ExprType, ExpressionError, TypeCode, parse_expression
 from openjd.expr import PathFormat
 
 BOOL = ExprType("bool")
@@ -855,6 +855,19 @@ class TestExprTypeDepthLimit:
         in it still builds."""
         t = ExprType(TypeCode.UNRESOLVED, [self._deepest()])
         assert t.type_code == TypeCode.UNRESOLVED
+
+    def test_typing_an_expression_past_the_limit_raises(self) -> None:
+        def nested(levels: int) -> str:
+            expr = "X"
+            for i in range(levels):
+                expr = f"[{expr} for v{i} in X]"
+            return expr
+
+        values = {"X": ExprValue.unresolved(ExprType("list[int]"))}
+        parse_expression(nested(31)).typecheck(values=values)
+        with pytest.raises(ExpressionError) as exc_info:
+            parse_expression(nested(32)).typecheck(values=values)
+        assert str(exc_info.value).split("\n")[0] == self._MESSAGE
 
     def test_a_string_nests_at_most_10_levels(self) -> None:
         ten = "list[" * 10 + "int" + "]" * 10

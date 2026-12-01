@@ -330,6 +330,24 @@ class TestHostContextScope:
             template["jobEnvironments"] = environments
         _decode(template)
 
+    @pytest.mark.parametrize("where", ["script", "environment script"])
+    def test_a_host_context_function_in_a_host_scope_let_is_accepted(self, where):
+        let = ["x = apply_path_mapping('/x')"]
+        if where == "script":
+            template = _job([{"name": "S", "script": {"let": let, **_onrun("{{x}}")}}])
+        else:
+            template = _job([{"name": "S", "script": _onrun("hi")}])
+            template["jobEnvironments"] = [
+                {
+                    "name": "E",
+                    "script": {
+                        "let": let,
+                        "actions": {"onEnter": {"command": "echo", "args": ["{{x}}"]}},
+                    },
+                }
+            ]
+        _decode(template)
+
     def test_literal_path_in_a_template_scope_let_is_evaluated(self):
         template = _job([{"name": "S", "let": ['x = bool(path("/tmp"))'], "script": _onrun("hi")}])
         with pytest.raises(DecodeValidationError) as exc_info:

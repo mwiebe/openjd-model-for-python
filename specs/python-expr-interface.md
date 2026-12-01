@@ -136,7 +136,9 @@ An `ExprType` is at most 64 levels deep: each list, union or signature adds
 a level, and `unresolved[T]` is as deep as `T`. `ExprType(TypeCode, params)`,
 `ExprType.list`, `ExprType.union`, `nullable()` and `substitute()` raise
 `ExpressionError` with `Type nesting depth exceeded limit (64)` when the
-result would be deeper. A spec-form string is parsed to at most 10 levels of
+result would be deeper, and so does evaluating or type-checking an
+expression whose type would be deeper, such as 32 list comprehensions
+each the body of the next. A spec-form string is parsed to at most 10 levels of
 nesting, and a deeper one raises `ValueError` (`Type nesting depth
 exceeded`).
 

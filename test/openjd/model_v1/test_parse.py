@@ -1708,6 +1708,14 @@ def _job_template(**fields: Any) -> dict[str, Any]:
     return template
 
 
+def _space_step(definitions: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "name": "S",
+        "parameterSpace": {"taskParameterDefinitions": definitions},
+        "script": {"actions": {"onRun": {"command": "echo"}}},
+    }
+
+
 def _step_action(**action: Any) -> list[dict[str, Any]]:
     return [{"name": "S", "script": {"actions": {"onRun": {"command": "echo", **action}}}}]
 
@@ -1796,6 +1804,38 @@ class TestBareReferencesWithoutExpr:
         with pytest.raises(v0.DecodeValidationError):
             v0.decode_job_template(template=template)
 
+    def test_a_complex_range_element_is_refused(self) -> None:
+        template = _job_template(
+            parameterDefinitions=[{"name": "P", "type": "STRING", "default": "x"}],
+            steps=[
+                _space_step([{"name": "R", "type": "STRING", "range": ["{{ Param.P + '_a' }}"]}])
+            ],
+        )
+        with pytest.raises(ModelValidationError) as exc_info:
+            decode_job_template(template=template)
+        assert str(exc_info.value) == (
+            "1 validation error for JobTemplate\n"
+            "steps[0] -> parameterSpace -> taskParameterDefinitions[0] -> range[0]:\n"
+            "\tcomplex expressions require the EXPR extension."
+        )
+
+    def test_a_whole_field_range_expression_is_refused(self) -> None:
+        template = _job_template(
+            parameterDefinitions=[{"name": "P", "type": "STRING", "default": "x"}],
+            steps=[
+                _space_step(
+                    [{"name": "R", "type": "STRING", "range": "{{ [Param.P + '_a', Param.P] }}"}]
+                )
+            ],
+        )
+        with pytest.raises(ModelValidationError) as exc_info:
+            decode_job_template(template=template)
+        assert str(exc_info.value) == (
+            "1 validation error for JobTemplate\n"
+            "steps[0] -> parameterSpace -> taskParameterDefinitions[0] -> range:\n"
+            "\tA range expression (format string) requires the EXPR extension."
+        )
+
     def test_white_space_inside_the_braces_is_a_bare_name(self) -> None:
         template = _job_template(
             name="J{{  Param.P  }}",
@@ -1805,8 +1845,7 @@ class TestBareReferencesWithoutExpr:
 
 
 class TestDecodeMatchesTheReference:
-    """Templates the v0 reference accepts that openjd-model 0.17.0 now accepts
-    too."""
+    """Templates the v0 reference accepts, which decode here too."""
 
     def test_a_long_command_decodes(self) -> None:
         """A ``command`` has no length cap of its own (openjd-rs#561)."""
@@ -1834,3 +1873,43 @@ class TestDecodeMatchesTheReference:
             decode_job_template(template=template, supported_extensions=["EXPR"]), JobTemplate
         )
         v0.decode_job_template(template=template, supported_extensions=["EXPR"])
+
+
+def test_a_literal_path_in_the_job_name_is_evaluated() -> None:
+    """The job name is a TEMPLATE-scope field: a literal path there is POSIX
+    and is evaluated at decode (openjd-rs#611)."""
+    template = _job_template(extensions=["EXPR"], name='{{ bool(path("/tmp")) }}')
+    with pytest.raises(ModelValidationError) as exc_info:
+        decode_job_template(template=template, supported_extensions=["EXPR"])
+    assert str(exc_info.value) == (
+        "1 validation error for JobTemplate\nname:\n"
+        "\tFailed to parse interpolation expression at [0, 24]. Cannot convert path to bool\n"
+        '  bool(path("/tmp"))\n'
+        "  ^~~~~~~~~~~~~~~~~~"
+    )
+
+
+def test_a_chunk_int_range_of_the_most_negative_value_is_refused() -> None:
+    template = _job_template(
+        extensions=["TASK_CHUNKING"],
+        steps=[
+            _space_step(
+                [
+                    {
+                        "name": "F",
+                        "type": "CHUNK[INT]",
+                        "range": "-9223372036854775808",
+                        "chunks": {"defaultTaskCount": 1, "rangeConstraint": "CONTIGUOUS"},
+                    }
+                ]
+            )
+        ],
+    )
+    with pytest.raises(ModelValidationError) as exc_info:
+        decode_job_template(template=template, supported_extensions=["TASK_CHUNKING"])
+    assert str(exc_info.value) == (
+        "1 validation error for JobTemplate\n"
+        "steps[0] -> parameterSpace -> taskParameterDefinitions[0]:\n"
+        "\tCHUNK[INT] parameter 'F' range expression error: value -9223372036854775808 "
+        "exceeds the CHUNK[INT] range value bound (magnitude must be below 2^62)"
+    )

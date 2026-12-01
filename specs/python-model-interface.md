@@ -176,10 +176,17 @@ them while it deserializes (`DecodeValidationError` in both):
   checks: Validation error: Description should have at least 1
   character``; v0 says `String should have at least 1 character`.
 
-Without the `EXPR` extension, an interpolation must be a bare dotted
-name. `J{{ (Param.P) }}` raises `ModelValidationError` with `complex
-expressions require the EXPR extension.` at the field's path, where v0
-raises `DecodeValidationError` (a parse error on the `(`).
+Without the `EXPR` extension, an interpolation in any format-string field
+must be a bare dotted name. `J{{ (Param.P) }}` as a job name, or
+`{{ Param.P + '_a' }}` as a range element, raises `ModelValidationError`
+with `complex expressions require the EXPR extension.` at the field's
+path, where v0 raises `DecodeValidationError` (a parse error). A STRING,
+PATH or FLOAT task parameter `range` given as one format string (a
+whole-field list expression) raises `ModelValidationError` with `A range
+expression (format string) requires the EXPR extension.` at the `range`
+path. A `CHUNK[INT]` range holding `-9223372036854775808` fails with
+`... value -9223372036854775808 exceeds the CHUNK[INT] range value bound
+(magnitude must be below 2^62)`.
 
 An action `command` has no length cap of its own, as in v0
 (openjd-rs#561). A host-scope field (action `command` and `args`,
