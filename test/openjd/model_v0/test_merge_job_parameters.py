@@ -896,8 +896,8 @@ class TestMergeAllowedValuesManyDefinitions_v2023_09:
                 job_template=job_template,
                 environment_templates=envs,
                 job_parameter_values={"Foo": str(value)},
-                job_template_dir=Path("/tmp"),
-                current_working_dir=Path("/tmp"),
+                job_template_dir=Path.cwd(),
+                current_working_dir=Path.cwd(),
             )
 
         # THEN

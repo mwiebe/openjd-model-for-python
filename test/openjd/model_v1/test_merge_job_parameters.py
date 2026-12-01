@@ -1,6 +1,9 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
+import sys
+
 import pytest
+from pathlib import Path
 from typing import Any, Optional
 
 from openjd.model._v1 import (
@@ -22,6 +25,12 @@ BASIC_JOB_TEMPLATE_STEP_2023_09: dict[str, Any] = {
 BASIC_ENVIRONMENT_TEMPLATE_ACTION_2023_09: dict[str, Any] = {
     "script": {"actions": {"onEnter": {"command": "bar"}}}
 }
+
+# A PATH value such as "/c" is joined with the working directory on Windows, so the rows that
+# check a submitted PATH value against allowedValues hold on POSIX hosts only.
+_POSIX_ONLY = pytest.mark.skipif(
+    sys.platform == "win32", reason="'/c' is not an absolute Windows path."
+)
 
 
 class TestMergeTemplates_v2023_09:
@@ -446,8 +455,8 @@ def _preprocess_allowed_values(
         job_template=job_template,
         environment_templates=envs,
         job_parameter_values={"Foo": value},
-        job_template_dir="/tmp",
-        current_working_dir="/tmp",
+        job_template_dir=str(Path.cwd()),
+        current_working_dir=str(Path.cwd()),
     )
 
 
@@ -461,7 +470,9 @@ class TestPreprocessAllowedValuesManyDefinitions_v2023_09:
             pytest.param("INT", [[1, 2], [3], None], "3", "3", id="INT"),
             pytest.param("FLOAT", [["1.5", "2.5"], ["3.5"], None], "3.5", "3.5", id="FLOAT"),
             pytest.param("STRING", [["a", "b"], ["c"], None], "c", "'c'", id="STRING"),
-            pytest.param("PATH", [["/a", "/b"], ["/c"], None], "/c", "'/c'", id="PATH"),
+            pytest.param(
+                "PATH", [["/a", "/b"], ["/c"], None], "/c", "'/c'", id="PATH", marks=_POSIX_ONLY
+            ),
         ],
     )
     def test_empty_intersection_then_unconstrained(
@@ -503,6 +514,7 @@ class TestPreprocessAllowedValuesManyDefinitions_v2023_09:
                 "/b",
                 "'/b'",
                 id="PATH",
+                marks=_POSIX_ONLY,
             ),
         ],
     )
@@ -536,7 +548,11 @@ class TestPreprocessAllowedValuesManyDefinitions_v2023_09:
                 id="STRING",
             ),
             pytest.param(
-                "PATH", [None, ["/a", "/b", "/c"], ["/b", "/c"], ["/c", "/d"]], "/c", id="PATH"
+                "PATH",
+                [None, ["/a", "/b", "/c"], ["/b", "/c"], ["/c", "/d"]],
+                "/c",
+                id="PATH",
+                marks=_POSIX_ONLY,
             ),
         ],
     )
@@ -557,7 +573,9 @@ class TestPreprocessAllowedValuesManyDefinitions_v2023_09:
             pytest.param("INT", _ALLOWED_VALUES_TYPES[0][1], "3", "3", id="INT"),
             pytest.param("FLOAT", _ALLOWED_VALUES_TYPES[1][1], "3.5", "3.5", id="FLOAT"),
             pytest.param("STRING", _ALLOWED_VALUES_TYPES[2][1], "c", "'c'", id="STRING"),
-            pytest.param("PATH", _ALLOWED_VALUES_TYPES[3][1], "/c", "'/c'", id="PATH"),
+            pytest.param(
+                "PATH", _ALLOWED_VALUES_TYPES[3][1], "/c", "'/c'", id="PATH", marks=_POSIX_ONLY
+            ),
         ],
     )
     @pytest.mark.parametrize("count", [3, 4])
@@ -594,8 +612,8 @@ class TestPreprocessAllowedValuesManyDefinitions_v2023_09:
                 job_template=job_template,
                 environment_templates=envs,
                 job_parameter_values={"Foo": value},
-                job_template_dir="/tmp",
-                current_working_dir="/tmp",
+                job_template_dir=str(Path.cwd()),
+                current_working_dir=str(Path.cwd()),
             )
 
         # THEN
