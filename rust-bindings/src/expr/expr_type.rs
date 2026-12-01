@@ -239,8 +239,8 @@ impl PyExprType {
     /// A type from its spec-form string, or from a `TypeCode` and its type
     /// parameters. Raises `ValueError` for a string that doesn't parse
     /// (including one nested more than 10 levels) or the wrong number of
-    /// parameters, and `ExpressionError` when a `TypeCode` form would be
-    /// deeper than 64 levels.
+    /// parameters, and `ExpressionError` when the `TypeCode` or two-argument
+    /// form would be deeper than 64 levels.
     #[new]
     #[pyo3(signature = (arg, params=None))]
     fn new(arg: &Bound<'_, pyo3::PyAny>, params: Option<Vec<PyExprType>>) -> PyResult<Self> {

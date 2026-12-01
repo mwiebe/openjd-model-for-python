@@ -194,9 +194,12 @@ path, where v0 raises `DecodeValidationError` (a parse error). A STRING,
 PATH or FLOAT task parameter `range` given as one format string (a
 whole-field list expression) raises `ModelValidationError` with `A range
 expression (format string) requires the EXPR extension.` at the `range`
-path. A `CHUNK[INT]` range holding `-9223372036854775808` fails with
-`... value -9223372036854775808 exceeds the CHUNK[INT] range value bound
-(magnitude must be below 2^62)`.
+path. An INT task parameter range and a RANGE_EXPR value can hold
+`-9223372036854775808`, as in v0. A `CHUNK[INT]` range expression holding
+it fails to decode with `... value -9223372036854775808 exceeds the
+CHUNK[INT] range value bound (magnitude must be below 2^62)`; a
+`CHUNK[INT]` range list holding it decodes and fails at `create_job` with
+the same bound.
 
 An action `command` has no length cap of its own, as in v0
 (openjd-rs#561). A host-scope field (action `command` and `args`,
@@ -1845,3 +1848,12 @@ from openjd._openjd_rs import deserialize_step
 step = deserialize_step(step_dict_from_service)
 session.run_task(step.script, ...)
 ```
+
+It raises `ValueError` (`failed to deserialize Step: ...`, with serde's
+line and column) for a number or boolean in an action `command` or
+`args`, an embedded-file `data`, or an environment `variables` value
+(``invalid type: integer `5`, expected a string``), and for an `int`
+task parameter whose `chunks` is not `null` (``an `int` task parameter
+cannot have `chunks`; a chunked parameter is `chunkInt` (CHUNK[INT])``).
+A document `create_job` wrote holds strings there and `"chunks": null`,
+so it reads back.

@@ -835,6 +835,11 @@ class TestExprTypeDepthLimit:
             ExprType(TypeCode.LIST, [self._deepest()])
         assert str(exc_info.value) == self._MESSAGE
 
+    def test_two_argument_string_constructor_past_the_limit_raises(self) -> None:
+        with pytest.raises(ExpressionError) as exc_info:
+            ExprType("list", [self._deepest()])
+        assert str(exc_info.value) == self._MESSAGE
+
     def test_union_and_nullable_past_the_limit_raise(self) -> None:
         deepest = self._deepest()
         with pytest.raises(ExpressionError) as exc_info:

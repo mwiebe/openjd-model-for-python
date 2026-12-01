@@ -2048,3 +2048,26 @@ def test_a_yaml_1_2_number_in_a_format_string_field_is_refused(yaml_value: str, 
     script = template.steps[0].script
     assert script is not None
     assert script.actions.onRun.args == [yaml_value]
+
+
+def test_the_most_negative_int_in_an_int_range_and_a_range_expr_value() -> None:
+    """-2**63 is a valid range expression value (openjd-rs#633), as in v0."""
+    from openjd.model._v1 import create_job
+    from openjd.model._v1.job import StepParameterSpaceIterator
+
+    template = _job_template(
+        extensions=["EXPR"],
+        parameterDefinitions=[
+            {"name": "R", "type": "RANGE_EXPR", "default": "-9223372036854775808"}
+        ],
+        steps=[_space_step([{"name": "P", "type": "INT", "range": "-9223372036854775808,0"}])],
+    )
+    job = create_job(
+        job_template=decode_job_template(template=template, supported_extensions=["EXPR"]),
+        job_parameter_values={},
+    )
+    assert str(job.parameters["R"].value) == "-9223372036854775808"
+    assert [p["P"].value for p in StepParameterSpaceIterator(step=job.steps[0])] == [
+        "-9223372036854775808",
+        "0",
+    ]
