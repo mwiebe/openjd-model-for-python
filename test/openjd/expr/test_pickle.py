@@ -14,6 +14,7 @@ Cross-reference: ``reports/expr-bindings-quality-evaluation-report.md``
 recommendation #6.
 """
 
+import copy
 import pickle
 
 import pytest
@@ -120,15 +121,128 @@ def test_path_mapping_rule_round_trip():
         "list[list[int]]",
         "int | string",
         "int | string | path",
+        "int?",
+        "list[int | nulltype]",
         "unresolved",
+        "unresolved[list[int]]",
+        "list[T]",
+        "T1 | T2",
+        "range_expr",
+        "any",
+        "noreturn",
     ],
 )
 def test_expr_type_round_trip(spec):
-    """``ExprType`` reduces through its spec-form string."""
+    """``ExprType`` reduces to its type code's name and its type parameters."""
     t = ExprType(spec)
     loaded = pickle.loads(pickle.dumps(t))
     assert str(loaded) == str(t)
     assert loaded == t
+    assert hash(loaded) == hash(t)
+    assert copy.deepcopy(t) == t
+
+
+def _nested_list_type(depth: int) -> ExprType:
+    """``list[...[int]...]`` ``depth`` levels deep: ``int`` is one level and
+    each list adds one."""
+    t = ExprType("int")
+    for _ in range(depth - 1):
+        t = ExprType.list(t)
+    return t
+
+
+# 12 deep is 11 levels of nesting, the shallowest type a spec-form string
+# can't carry (``ExprType.parse`` stops at 10 levels, 11 deep); 64 is the limit.
+_DEEP = [11, 12, 64]
+
+
+@pytest.mark.parametrize("depth", _DEEP)
+@pytest.mark.parametrize(
+    "round_trip",
+    [lambda v: pickle.loads(pickle.dumps(v)), copy.deepcopy],
+    ids=["pickle", "deepcopy"],
+)
+def test_deep_expr_type_round_trip(depth, round_trip):
+    """A type deeper than a spec-form string can carry still round-trips, up
+    to the 64-level limit."""
+    t = _nested_list_type(depth)
+    loaded = round_trip(t)
+    assert loaded == t
+    assert str(loaded) == "list[" * (depth - 1) + "int" + "]" * (depth - 1)
+
+
+@pytest.mark.parametrize("depth", _DEEP)
+@pytest.mark.parametrize(
+    "round_trip",
+    [lambda v: pickle.loads(pickle.dumps(v)), copy.deepcopy],
+    ids=["pickle", "deepcopy"],
+)
+def test_deep_unresolved_expr_value_round_trip(depth, round_trip):
+    """An unresolved ``ExprValue`` reduces through its constraint's
+    ``ExprType``, so a deep constraint round-trips too."""
+    v = ExprValue.unresolved(_nested_list_type(depth))
+    loaded = round_trip(v)
+    assert loaded.type == v.type
+    assert loaded.type == ExprType(TypeCode.UNRESOLVED, [_nested_list_type(depth)])
+
+
+@pytest.mark.parametrize("depth", _DEEP)
+@pytest.mark.parametrize(
+    "round_trip",
+    [lambda v: pickle.loads(pickle.dumps(v)), copy.deepcopy],
+    ids=["pickle", "deepcopy"],
+)
+def test_deep_typed_expr_value_round_trip(depth, round_trip):
+    """An ``ExprValue`` reduces through its ``ExprType``, so an empty list
+    typed ``depth`` deep round-trips, alone and in a ``SymbolTable``."""
+    v = ExprValue([], type=_nested_list_type(depth))
+    loaded = round_trip(v)
+    assert loaded == v
+    assert loaded.type == _nested_list_type(depth)
+    st = SymbolTable({"x": v})
+    loaded_st = round_trip(st)
+    assert loaded_st == st
+    assert loaded_st["x"].type == _nested_list_type(depth)
+
+
+class _StringTypeExprValueReduction:
+    """Pickles as ``_reconstruct_expr_value`` with a type string, the
+    reduction older versions wrote."""
+
+    def __reduce__(self):
+        from openjd._openjd_rs import _reconstruct_expr_value  # type: ignore[attr-defined]
+
+        return (_reconstruct_expr_value, ([1, 2], "list[int]", None))
+
+
+def test_expr_value_loads_a_type_string_pickle():
+    loaded = pickle.loads(pickle.dumps(_StringTypeExprValueReduction()))
+    assert loaded == ExprValue([1, 2], type=ExprType("list[int]"))
+    assert loaded.type == ExprType("list[int]")
+
+
+class _SpecFormStringReduction:
+    """Pickles as ``ExprType(spec)``, the reduction older versions wrote."""
+
+    def __init__(self, spec: str) -> None:
+        self._spec = spec
+
+    def __reduce__(self):
+        return (ExprType, (self._spec,))
+
+
+def test_expr_type_loads_a_spec_form_string_pickle():
+    """A pickle that reduces through the spec-form string still loads."""
+    loaded = pickle.loads(pickle.dumps(_SpecFormStringReduction("list[int | string]")))
+    assert loaded == ExprType("list[int | string]")
+
+
+def test_expr_type_reduces_to_its_code_and_params():
+    t = ExprType("list[int?]")
+    helper, args = t.__reduce__()
+    assert helper.__name__ == "_reconstruct_expr_type"
+    assert args == ("list", [ExprType("int?")])
+    assert helper(*args) == t
 
 
 @pytest.mark.parametrize(

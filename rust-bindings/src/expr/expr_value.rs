@@ -424,7 +424,8 @@ impl PyExprValue {
     ///
     /// The reducer encodes:
     /// - the native Python value (`item()`)
-    /// - the type name (e.g. `"int"`, `"list[path]"`)
+    /// - the `ExprType`, rather than its string, which parses at most 11
+    ///   deep
     /// - for path / list-of-path values, the path format
     ///
     /// For `Unresolved(t)` values we use `ExprValue.unresolved(t)` instead.
@@ -436,10 +437,11 @@ impl PyExprValue {
         use pyo3::IntoPyObjectExt;
         let cls: Bound<'py, PyType> = py.get_type::<Self>();
         // Unresolved values have no payload — only a type. Reconstruct
-        // via `ExprValue.unresolved(type_str)`.
+        // via `ExprValue.unresolved(constraint)`, passing the constraint's
+        // `ExprType` rather than its string, which parses at most 11 deep.
         if let ExprValue::Unresolved(t) = &self.inner {
             let unresolved = cls.getattr("unresolved")?;
-            let args = PyTuple::new(py, [t.to_string().into_py_any(py)?])?;
+            let args = PyTuple::new(py, [PyExprType { inner: t.clone() }.into_py_any(py)?])?;
             return Ok((unresolved, args.into()));
         }
         // Use a private module-level helper so older pickles can still load.
@@ -447,7 +449,9 @@ impl PyExprValue {
             .import("openjd._openjd_rs")?
             .getattr("_reconstruct_expr_value")?;
         let item = expr_value_to_py(py, &self.inner)?;
-        let type_str = self.inner.expr_type().to_string();
+        let expr_type = PyExprType {
+            inner: self.inner.expr_type(),
+        };
         let path_format: Option<&str> = find_path_format(&self.inner).map(|f| match f {
             PathFormat::Posix => "POSIX",
             PathFormat::Windows => "WINDOWS",
@@ -457,7 +461,7 @@ impl PyExprValue {
             py,
             [
                 item,
-                type_str.into_py_any(py)?,
+                expr_type.into_py_any(py)?,
                 match path_format {
                     Some(s) => s.into_py_any(py)?,
                     None => py.None(),
@@ -468,20 +472,21 @@ impl PyExprValue {
     }
 }
 
-/// Pickle helper: reconstruct an `ExprValue` from `(item, type_str,
-/// path_format_name)`. Module-level so it has a stable import path
-/// for pickled bytes from older interpreter sessions.
+/// Pickle helper: reconstruct an `ExprValue` from `(item, expr_type,
+/// path_format_name)`, where `expr_type` is an `ExprType` or, in a pickle
+/// an older version wrote, its spec-form string. Module-level so it has a
+/// stable import path for pickled bytes from older interpreter sessions.
 #[pyfunction]
 pub(crate) fn _reconstruct_expr_value<'py>(
     py: Python<'py>,
     item: &Bound<'py, PyAny>,
-    type_str: Option<&str>,
+    expr_type: Option<&Bound<'py, PyAny>>,
     path_format: Option<&str>,
 ) -> PyResult<PyExprValue> {
     use pyo3::types::{PyDict, PyTuple};
     let cls = py.get_type::<PyExprValue>();
     let kwargs = PyDict::new(py);
-    if let Some(t) = type_str {
+    if let Some(t) = expr_type {
         kwargs.set_item("type", t)?;
     }
     if let Some(pf) = path_format {

@@ -90,7 +90,8 @@ or from a `(TypeCode, type_params)` tuple
 **does not** expose class-level shortcut constants such as
 `ExprType.BOOL` or `ExprType.LIST_INT`; the string form is the single
 canonical way to refer to a type and round-trips through
-`str(t)` / `ExprType(str(t))`.
+`str(t)` / `ExprType(str(t))` for a type up to 11 deep (see the depth
+limit below).
 
 ```python
 from openjd.expr import ExprType, TypeCode
@@ -1101,8 +1102,8 @@ original.
 | ``PathFormat`` | variant name (``POSIX`` / ``WINDOWS`` / ``URI``) |
 | ``TypeCode`` | variant name (``INT``, ``LIST``, ``RANGE_EXPR``, …) |
 | ``ExprRevision`` | variant name (e.g. ``V2026_02``) |
-| ``ExprType`` | spec-form string (``str(t)``) |
-| ``ExprValue`` | constructor arguments (``item``, ``type``, ``path_format``) |
+| ``ExprType`` | type code name and type parameters (``_reconstruct_expr_type``), so every depth up to 64 round-trips; a pickle of the spec-form string ``str(t)`` also loads |
+| ``ExprValue`` | constructor arguments (``item``, ``type`` as an ``ExprType``, ``path_format``), so every type depth round-trips; an unresolved value through ``ExprValue.unresolved(constraint)`` with the constraint's ``ExprType``. A pickle with a type string also loads |
 | ``RangeExpr`` | spec-form string (``str(r)``) |
 | ``FormatString`` | raw input string (``fs.raw()``) |
 | ``SymbolTable`` | flat ``dict[str, ExprValue]`` of all dotted leaf paths |

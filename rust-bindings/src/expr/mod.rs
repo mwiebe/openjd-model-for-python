@@ -17,7 +17,7 @@ pub(crate) use errors::{
     PyExpressionError, PyExpressionTypeError, PyFormatStringValidationError, PyRangeExprError,
 };
 pub(crate) use evaluate::evaluate_expression;
-pub(crate) use expr_type::{PyExprType, PyTypeCode};
+pub(crate) use expr_type::{_reconstruct_expr_type, PyExprType, PyTypeCode};
 pub(crate) use expr_value::{_reconstruct_expr_value, PyExprValue};
 pub(crate) use format_string::{escape_format_string, PyFormatString};
 pub(crate) use parsed_expression::{parse_expression, PyEvalResult, PyParsedExpression};

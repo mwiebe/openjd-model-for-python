@@ -803,10 +803,13 @@ class ExprType:
     def __repr__(self) -> builtins.str: ...
     def __eq__(self, other: ExprType) -> builtins.bool: ...
     def __hash__(self) -> builtins.int: ...
-    def __reduce__(self) -> tuple[type, tuple[builtins.str]]:
+    def __reduce__(
+        self,
+    ) -> tuple[typing.Any, tuple[builtins.str, builtins.list[ExprType]]]:
         r"""
-        Pickle support — round-trips through the spec-form string
-        representation (e.g. `"int"`, `"list[int]"`).
+        Pickle support — reduces to the type code's name and the type
+        parameters, which pickle the same way, so a type of any depth
+        round-trips (the spec-form string parses at most 11 deep).
         """
 
 @typing.final
@@ -3672,6 +3675,13 @@ class TypeCode(enum.Enum):
         r"""
         Pickle support — round-trips through the variant name.
         """
+
+def _reconstruct_expr_type(code: builtins.str, params: typing.Sequence[ExprType]) -> ExprType:
+    r"""
+    Pickle helper — rebuilds the `ExprType` that `ExprType.__reduce__`
+    reduced, from its type code's name and its type parameters.
+    Module-level so pickled bytes load across interpreter sessions.
+    """
 
 def _reconstruct_serialized_symtab(json: builtins.str) -> SerializedSymbolTable:
     r"""

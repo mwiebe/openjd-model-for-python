@@ -18,9 +18,11 @@
 //!    `#[pyclass]` value types whose `#[new]` accepts a keyword set
 //!    that round-trips with all of the type's getters.
 //! 3. **Constructor-from-string** (the type's own `__init__(str)`):
-//!    for `ExprType`, `RangeExpr`, `FormatString` etc. whose string
-//!    form is canonical. These reduce to `(cls, (str(self),))`
-//!    directly without needing a helper.
+//!    for `RangeExpr`, `FormatString` etc. whose string form is
+//!    canonical. These reduce to `(cls, (str(self),))` directly without
+//!    needing a helper. `ExprType` doesn't, because its string form
+//!    parses at most 11 deep: it reduces through its own helper,
+//!    `_reconstruct_expr_type`, to its type code and parameters.
 //!
 //! The helpers are exposed as Python-level `_openjd_rs._reconstruct_*`
 //! functions so that pickled bytes serialised by older interpreter

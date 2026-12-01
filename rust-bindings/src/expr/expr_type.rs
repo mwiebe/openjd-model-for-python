@@ -169,6 +169,37 @@ pub(crate) fn str_to_typecode(v: &str) -> PyResult<TypeCode> {
     }
 }
 
+/// The name [`str_to_typecode`] reads back as `code`. Raises `ValueError`
+/// for a variant it has no name for.
+fn typecode_to_str(code: TypeCode) -> PyResult<&'static str> {
+    Ok(match code {
+        TypeCode::NullType => "nulltype",
+        TypeCode::Bool => "bool",
+        TypeCode::Int => "int",
+        TypeCode::Float => "float",
+        TypeCode::String => "string",
+        TypeCode::Path => "path",
+        TypeCode::List => "list",
+        TypeCode::RangeExpr => "range_expr",
+        TypeCode::Any => "any",
+        TypeCode::Union => "union",
+        TypeCode::NoReturn => "noreturn",
+        TypeCode::Unresolved => "unresolved",
+        TypeCode::TypeVarT => "T",
+        TypeCode::TypeVarT1 => "T1",
+        TypeCode::TypeVarT2 => "T2",
+        TypeCode::TypeVarT3 => "T3",
+        TypeCode::Signature => "signature",
+        // `TypeCode` is `#[non_exhaustive]`: a new variant needs a name here
+        // and in `str_to_typecode` before its types can be pickled.
+        tc => {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "Cannot pickle a type with TypeCode {tc:?}: the binding has no name for it"
+            )))
+        }
+    })
+}
+
 /// Validate that the parameter count for a `TypeCode` matches the
 /// canonical arity for that variant, raising `ValueError` on mismatch.
 /// The reference enforces these constraints; the upstream Rust
@@ -393,9 +424,41 @@ impl PyExprType {
         h.finish()
     }
 
-    /// Pickle support — round-trips through the spec-form string
-    /// representation (e.g. `"int"`, `"list[int]"`).
-    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyType>, (String,))> {
-        Ok((py.get_type::<Self>(), (self.inner.to_string(),)))
+    /// Pickle support — reduces to the type code's name and the type
+    /// parameters, which pickle the same way, so a type of any depth
+    /// round-trips (the spec-form string parses at most 11 deep).
+    #[allow(clippy::type_complexity)] // pickle reducer tuple shape is by design
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(Bound<'py, PyAny>, (&'static str, Vec<PyExprType>))> {
+        let helper = py
+            .import("openjd._openjd_rs")?
+            .getattr("_reconstruct_expr_type")?;
+        Ok((
+            helper,
+            (typecode_to_str(self.inner.code())?, self.type_params()),
+        ))
     }
+}
+
+/// Pickle helper — rebuilds the `ExprType` that `ExprType.__reduce__`
+/// reduced, from its type code's name and its type parameters.
+/// Module-level so pickled bytes load across interpreter sessions.
+#[cfg_attr(
+    feature = "stub-gen",
+    gen_stub_pyfunction(module = "openjd._openjd_rs")
+)]
+#[pyfunction]
+pub(crate) fn _reconstruct_expr_type(code: &str, params: Vec<PyExprType>) -> PyResult<PyExprType> {
+    // `ExprType::new` without the arity check of `ExprType(...)`, so every
+    // value the bindings return round-trips, a bare `unresolved` included.
+    // It normalizes as the original's constructor did, which leaves an
+    // already-normalized type unchanged.
+    let inner = ExprType::new(
+        str_to_typecode(code)?,
+        params.into_iter().map(|p| p.inner).collect(),
+    )
+    .map_err(expr_err_to_py)?;
+    Ok(PyExprType { inner })
 }
