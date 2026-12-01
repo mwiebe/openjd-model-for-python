@@ -208,9 +208,9 @@ class TestTypedResolutionSingleEvaluation:
         calls: list[str] = []
         real = internal_create_job.resolve_whole_field_typed_list
 
-        def counting(value, symtab):  # type: ignore[no-untyped-def]
+        def counting(value, symtab, **kwargs):  # type: ignore[no-untyped-def]
             calls.append(value.original_value)
-            return real(value, symtab)
+            return real(value, symtab, **kwargs)
 
         monkeypatch.setattr(internal_create_job, "resolve_whole_field_typed_list", counting)
 

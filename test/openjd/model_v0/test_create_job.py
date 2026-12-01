@@ -1192,3 +1192,150 @@ class TestCreateJobResolvedCapabilityNames:
     def test_valid_resolved_names(self, host_requirements: dict[str, Any], a: str, b: str) -> None:
         # WHEN / THEN (no error)
         self._create_job(host_requirements, a, b)
+
+
+class TestCreateJobReadsTemplateScopePathsAsPosix:
+    """``create_job`` resolves TEMPLATE-scope fields with ``PathFormat.POSIX``,
+    as openjd-rs does and as decode checks them, so a
+    literal path resolves the same on every host. On Windows,
+    ``//server/share/x`` is a UNC path with two parts; read as POSIX it has
+    four."""
+
+    _PARTS = 'path("//server/share/x").parts'
+    _EXTS = ["EXPR", "FEATURE_BUNDLE_1"]
+
+    def _job(self, steps: list, *, extensions: tuple = ("EXPR",)) -> dict:
+        return {
+            "specificationVersion": "jobtemplate-2023-09",
+            "extensions": list(extensions),
+            "name": "T",
+            "steps": steps,
+        }
+
+    @staticmethod
+    def _onrun(arg: str) -> dict:
+        return {"actions": {"onRun": {"command": "echo", "args": [arg]}}}
+
+    @pytest.fixture
+    def on_windows(self, monkeypatch):
+        """Evaluate every EXPR expression that gets no path format as Windows,
+        the host format on a Windows host. Yields the formats requested."""
+        from openjd.expr import PathFormat
+        from openjd.model._format_strings import _nodes
+
+        real = _nodes.ExprNode._evaluate_raw
+        requested = []
+
+        def as_windows(self, *, symtab, path_format=None):
+            requested.append(path_format)
+            if path_format is None:
+                path_format = PathFormat.WINDOWS
+            return real(self, symtab=symtab, path_format=path_format)
+
+        monkeypatch.setattr(_nodes.ExprNode, "_evaluate_raw", as_windows)
+        yield requested
+
+    def _create(self, template):
+        return create_job(
+            job_template=decode_job_template(template=template, supported_extensions=self._EXTS),
+            job_parameter_values={},
+        )
+
+    def test_the_fixture_reads_a_unc_path(self, on_windows):
+        # The control: without a path format, the literal is a UNC path.
+        from openjd.expr import PathFormat
+        from openjd.model import SymbolTable
+        from openjd.model._format_strings._nodes import ExprNode
+
+        node = ExprNode(f"len({self._PARTS})")
+        assert node.evaluate(symtab=SymbolTable()) == 2
+        assert node.evaluate(symtab=SymbolTable(), path_format=PathFormat.POSIX) == 4
+
+    def test_job_name(self, on_windows):
+        from openjd.expr import PathFormat
+
+        template = self._job([{"name": "S", "script": self._onrun("hi")}]) | {
+            "name": "{{ " + self._PARTS + "[2] }}"
+        }
+        job = self._create(template)
+        assert job.name == "share"
+        assert on_windows and set(on_windows) == {PathFormat.POSIX}
+
+    def test_typed_task_parameter_range(self, on_windows):
+        from openjd.expr import PathFormat
+
+        template = self._job(
+            [
+                {
+                    "name": "S",
+                    "parameterSpace": {
+                        "taskParameterDefinitions": [
+                            {
+                                "name": "F",
+                                "type": "INT",
+                                "range": "{{ [len(" + self._PARTS + ")] }}",
+                            }
+                        ]
+                    },
+                    "script": self._onrun("{{Task.Param.F}}"),
+                }
+            ]
+        )
+        job = self._create(template)
+        assert job.steps[0].parameterSpace.taskParameterDefinitions["F"].range == [4]
+        assert on_windows and set(on_windows) == {PathFormat.POSIX}
+
+    def test_range_expression_and_host_requirement(self, on_windows):
+        from openjd.expr import PathFormat
+
+        template = self._job(
+            [
+                {
+                    "name": "S",
+                    "parameterSpace": {
+                        "taskParameterDefinitions": [
+                            {
+                                "name": "F",
+                                "type": "INT",
+                                "range": "1-{{ len(" + self._PARTS + ") }}",
+                            }
+                        ]
+                    },
+                    "hostRequirements": {
+                        "amounts": [
+                            {
+                                "name": "amount.worker.vcpu",
+                                "min": "{{ len(" + self._PARTS + ") }}",
+                            }
+                        ]
+                    },
+                    "script": self._onrun("{{Task.Param.F}}"),
+                }
+            ],
+            extensions=("EXPR", "FEATURE_BUNDLE_1"),
+        )
+        step = self._create(template).steps[0]
+        assert str(step.parameterSpace.taskParameterDefinitions["F"].range) == "1-4"
+        assert step.hostRequirements.amounts[0].min == 4
+        assert on_windows and set(on_windows) == {PathFormat.POSIX}
+
+    def test_a_template_without_expr_loads_no_bindings(self):
+        """The path format comes from ``openjd.expr``, which loads the native
+        extension, so job creation imports it only for an EXPR template."""
+        import subprocess
+        import sys
+
+        code = (
+            "import sys\n"
+            "from openjd.model import create_job, decode_job_template\n"
+            "t = decode_job_template(template={'specificationVersion': 'jobtemplate-2023-09',"
+            " 'name': 'J {{Param.P}}', 'parameterDefinitions': [{'name': 'P', 'type': 'STRING',"
+            " 'default': 'x'}], 'steps': [{'name': 'S', 'script': {'actions': {'onRun':"
+            " {'command': 'echo'}}}}]})\n"
+            "assert create_job(job_template=t, job_parameter_values={}).name == 'J x'\n"
+            "print(','.join(m for m in ('openjd._openjd_rs', 'openjd.expr') if m in sys.modules))\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120
+        )
+        assert result.stdout.strip() == ""

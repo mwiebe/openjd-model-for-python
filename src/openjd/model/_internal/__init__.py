@@ -7,7 +7,7 @@ from ._combination_expr import IdentifierNode as CombinationExpressionIdentifier
 from ._combination_expr import Node as CombinationExpressionNode
 from ._combination_expr import Parser as CombinationExpressionParser
 from ._combination_expr import ProductNode as CombinationExpressionProductNode
-from ._create_job import instantiate_model
+from ._create_job import instantiate_model, template_scope_path_format
 from ._param_space_dim_validation import (
     validate_step_parameter_space_chunk_constraint,
     validate_step_parameter_space_dimensions,
@@ -21,6 +21,7 @@ from ._validator_functions import (
 
 __all__ = (
     "instantiate_model",
+    "template_scope_path_format",
     "prevalidate_model_template_variable_references",
     "validate_step_parameter_space_chunk_constraint",
     "validate_step_parameter_space_dimensions",

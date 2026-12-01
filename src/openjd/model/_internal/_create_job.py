@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 from contextlib import contextmanager
-from typing import Annotated, Any, Optional, Union, Dict
+from typing import Annotated, Any, Dict, Iterable, Optional, Union
 
 from pydantic import ValidationError
 from pydantic import TypeAdapter
@@ -11,7 +11,27 @@ from .._symbol_table import SymbolTable
 from .._format_strings import FormatString
 from .._types import ModelParsingContextInterface, OpenJDModel
 
-__all__ = ("instantiate_model", "resolve_whole_field_typed_list")
+__all__ = (
+    "instantiate_model",
+    "resolve_whole_field_typed_list",
+    "template_scope_path_format",
+)
+
+
+def template_scope_path_format(extensions: Optional[Iterable[str]]) -> Any:
+    """The path format job creation resolves TEMPLATE-scope fields with.
+
+    It is POSIX, as in openjd-rs and in static validation: job creation reads
+    no host paths, so a literal path means the same thing on every host. Only
+    an EXPR expression reads a path format, and importing ``openjd.expr``
+    loads the native extension, so a template without EXPR gets ``None`` and
+    the import doesn't happen.
+    """
+    if "EXPR" not in (extensions or []):
+        return None
+    from openjd.expr import PathFormat
+
+    return PathFormat.POSIX
 
 
 def _expr_value_is_list(result: Any) -> bool:
@@ -26,7 +46,9 @@ def _expr_value_is_list(result: Any) -> bool:
     return result_type is not None and str(result_type).startswith("list[")
 
 
-def resolve_whole_field_typed_list(value: FormatString, symtab: SymbolTable) -> Any:
+def resolve_whole_field_typed_list(
+    value: FormatString, symtab: SymbolTable, *, path_format: Any = None
+) -> Any:
     """RFC 0006 typed whole-field resolution to a native list, or ``None``.
 
     When ``value`` is a single whole-field ``{{ ... }}`` expression (only
@@ -45,7 +67,7 @@ def resolve_whole_field_typed_list(value: FormatString, symtab: SymbolTable) -> 
     if expression is None:  # pragma: no cover - excluded by whole_field_expression
         return None
     try:
-        result = expression.evaluate_value(symtab=symtab)
+        result = expression.evaluate_value(symtab=symtab, path_format=path_format)
     except ValueError:
         # ExpressionError/FormatStringError (both ValueError subclasses):
         # fall back to string resolution, which re-raises with context.
@@ -71,7 +93,9 @@ def unwrap_typed_resolution(raw: Any) -> Any:
     return raw
 
 
-def _compute_typed_resolutions(model: "OpenJDModel", symtab: SymbolTable) -> dict[str, Any]:
+def _compute_typed_resolutions(
+    model: "OpenJDModel", symtab: SymbolTable, *, path_format: Any
+) -> dict[str, Any]:
     """RFC 0006 typed whole-field resolutions for the model's
     ``typed_resolve_fields``, computed exactly once per field.
 
@@ -85,7 +109,9 @@ def _compute_typed_resolutions(model: "OpenJDModel", symtab: SymbolTable) -> dic
     for field_name in model._job_creation_metadata.typed_resolve_fields:
         field_value = getattr(model, field_name, None)
         if isinstance(field_value, FormatString):
-            typed_value = resolve_whole_field_typed_list(field_value, symtab)
+            typed_value = resolve_whole_field_typed_list(
+                field_value, symtab, path_format=path_format
+            )
             if typed_value is not None:
                 typed_resolved[field_name] = typed_value
     return typed_resolved
@@ -180,7 +206,8 @@ def instantiate_model(
         context = None
     else:
         context = context_type(supported_extensions=getattr(model, "extensions", None) or [])
-    return _instantiate_model(model, symtab, context=context)
+    path_format = template_scope_path_format(getattr(model, "extensions", None))
+    return _instantiate_model(model, symtab, context=context, path_format=path_format)
 
 
 def _instantiate_model(  # noqa: C901
@@ -188,11 +215,13 @@ def _instantiate_model(  # noqa: C901
     symtab: SymbolTable,
     *,
     context: Optional[ModelParsingContextInterface],
+    path_format: Any,
 ) -> OpenJDModel:
     """Recursive worker for :func:`instantiate_model`.
 
     Carries the seeded parsing ``context`` down the depth-first traversal so
-    each target model is constructed with it.
+    each target model is constructed with it, and the ``path_format`` that
+    format strings resolve with (see :func:`template_scope_path_format`).
     """
     errors = list[InitErrorDetails]()
     instantiated_fields = dict[str, Any]()
@@ -221,7 +250,7 @@ def _instantiate_model(  # noqa: C901
     if model._job_creation_metadata.transform is not None:
         model = model._job_creation_metadata.transform(model)
 
-    typed_resolved = _compute_typed_resolutions(model, symtab)
+    typed_resolved = _compute_typed_resolutions(model, symtab, path_format=path_format)
 
     # Determine the target model to create as
     target_model = model.__class__
@@ -266,19 +295,24 @@ def _instantiate_model(  # noqa: C901
                 if field_name in model._job_creation_metadata.reshape_field_to_dict:
                     key_field = model._job_creation_metadata.reshape_field_to_dict[field_name]
                     instantiated = _instantiate_list_field_as_dict(
-                        field_value, symtab, needs_resolve, key_field, context=context
+                        field_value,
+                        symtab,
+                        needs_resolve,
+                        key_field,
+                        context=context,
+                        path_format=path_format,
                     )
                 else:
                     instantiated = _instantiate_list_field_as_list(
-                        field_value, symtab, needs_resolve, context=context
+                        field_value, symtab, needs_resolve, context=context, path_format=path_format
                     )
             elif isinstance(field_value, dict):
                 instantiated = _instantiate_dict_field(
-                    field_value, symtab, needs_resolve, context=context
+                    field_value, symtab, needs_resolve, context=context, path_format=path_format
                 )
             else:
                 instantiated = _instantiate_noncollection_value(
-                    field_value, symtab, needs_resolve, context=context
+                    field_value, symtab, needs_resolve, context=context, path_format=path_format
                 )
 
             # Validate as the target field type using cached TypeAdapter
@@ -308,6 +342,7 @@ def _instantiate_noncollection_value(
     needs_resolve: bool,
     *,
     context: Optional[ModelParsingContextInterface],
+    path_format: Any,
 ) -> Any:
     """Instantiate a single value that must not be a collection type (list, dict, etc).
 
@@ -322,9 +357,9 @@ def _instantiate_noncollection_value(
     ``instantiate_model`` resolves them once up front.
     """
     if isinstance(value, OpenJDModel):
-        return _instantiate_model(value, symtab, context=context)
+        return _instantiate_model(value, symtab, context=context, path_format=path_format)
     elif isinstance(value, FormatString) and needs_resolve:
-        value = value.resolve(symtab=symtab)
+        value = value.resolve(symtab=symtab, path_format=path_format)
 
     return value
 
@@ -335,6 +370,7 @@ def _instantiate_list_field_as_list(  # noqa: C901
     needs_resolve: bool,
     *,
     context: Optional[ModelParsingContextInterface],
+    path_format: Any,
 ) -> list[Any]:
     """As _instantiate_noncollection_value, but where the value is a list.
 
@@ -355,6 +391,7 @@ def _instantiate_list_field_as_list(  # noqa: C901
                     symtab,
                     needs_resolve,
                     context=context,
+                    path_format=path_format,
                 )
             )
 
@@ -373,6 +410,7 @@ def _instantiate_list_field_as_dict(  # noqa: C901
     key_field: str,
     *,
     context: Optional[ModelParsingContextInterface],
+    path_format: Any,
 ) -> dict[str, Any]:
     """As _instantiate_noncollection_value, but where the value is a list.
 
@@ -393,6 +431,7 @@ def _instantiate_list_field_as_dict(  # noqa: C901
                 symtab,
                 needs_resolve,
                 context=context,
+                path_format=path_format,
             )
 
     if errors:
@@ -409,6 +448,7 @@ def _instantiate_dict_field(
     needs_resolve: bool,
     *,
     context: Optional[ModelParsingContextInterface],
+    path_format: Any,
 ) -> dict[str, Any]:
     """As _instantiate_noncollection_value, but where the value is a dict.
 
@@ -427,6 +467,7 @@ def _instantiate_dict_field(
                 symtab,
                 needs_resolve,
                 context=context,
+                path_format=path_format,
             )
 
     if errors:

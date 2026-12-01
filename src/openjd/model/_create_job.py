@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     # module must not. The runtime imports live in _serialize_symbol_table, which
     # only the opt-in create_job_with_symbol_tables path reaches.
     from openjd.expr import SerializedSymbolTable
-from ._internal import instantiate_model
+from ._internal import instantiate_model, template_scope_path_format
 from ._merge_job_parameter import merge_job_parameter_definitions
 from ._types import (
     EnvironmentTemplate,
@@ -547,7 +547,10 @@ def _create_job_and_symbol_table(
         # resolves the name first and seeds it into the symbol table.
         if "EXPR" in (getattr(job_template, "extensions", None) or []):
             try:
-                symtab["Job.Name"] = job_template.name.resolve(symtab=symtab)
+                symtab["Job.Name"] = job_template.name.resolve(
+                    symtab=symtab,
+                    path_format=template_scope_path_format(job_template.extensions),
+                )
             except FormatStringError as exc:
                 raise DecodeValidationError(f"Failed to resolve the job's name: {exc}")
     else:
