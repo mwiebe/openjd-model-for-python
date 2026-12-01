@@ -29,9 +29,10 @@ lint = [
   "style",
   "typing",
 ]
-# Fails if src/openjd/_openjd_rs.pyi differs from what
-# scripts/generate_stubs.sh produces. Builds the stub_gen binary, so it
-# needs the Rust toolchain.
+# Rewrite src/openjd/_openjd_rs.pyi from the bindings (`stubs`), or fail if
+# it differs from a fresh generation (`stubs-check`). Both build the
+# stub_gen binary, so they need the Rust toolchain.
+stubs = "PYTHON=python bash scripts/generate_stubs.sh"
 stubs-check = "PYTHON=python bash scripts/generate_stubs.sh --check"
 
 [[envs.all.matrix]]

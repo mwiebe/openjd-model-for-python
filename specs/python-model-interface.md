@@ -1009,6 +1009,9 @@ script.embedded_files           # Optional[list[EmbeddedFile]] (alias: embeddedF
 script.actions.on_run           # Action  (StepActions; alias: onRun)
 script.actions.on_enter         # Optional[Action]  (EnvironmentActions; alias: onEnter)
 script.actions.on_exit          # Optional[Action]  (EnvironmentActions; alias: onExit)
+script.actions.on_wrap_env_enter  # Optional[Action]  (EnvironmentActions; alias: onWrapEnvEnter)
+script.actions.on_wrap_task_run   # Optional[Action]  (EnvironmentActions; alias: onWrapTaskRun)
+script.actions.on_wrap_env_exit   # Optional[Action]  (EnvironmentActions; alias: onWrapEnvExit)
 ```
 
 ### `Action`
@@ -1035,7 +1038,7 @@ cm.notify_period_in_seconds     # Optional[FormatString] (alias: notifyPeriodInS
 ef = step.script.embedded_files[0]
 ef.name                         # str
 ef.type                         # "TEXT"
-ef.filename                     # Optional[FormatString]
+ef.filename                     # Optional[str]
 ef.data                         # Optional[FormatString]
 ef.runnable                     # Optional[bool]
 ef.end_of_line                  # Optional["LF" | "CRLF" | "AUTO"] (alias: endOfLine)

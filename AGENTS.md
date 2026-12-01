@@ -21,9 +21,10 @@ See [README.md](README.md) for user-facing documentation and [DEVELOPMENT.md](DE
 # that injects a VCS-derived version — see _build_backend.py).
 python scripts/maturin_build.py develop --manifest-path rust-bindings/Cargo.toml
 
-# Rebuild the .pyi type stub from the bindings. The script builds the
-# stub_gen binary itself and needs black (the hatch env has it).
-scripts/generate_stubs.sh               # Rewrites src/openjd/_openjd_rs.pyi
+# Rebuild the .pyi type stub from the bindings. scripts/generate_stubs.sh
+# builds the stub_gen binary itself and needs a Python 3.10+ with black
+# (PYTHON, default python3); the hatch env has one.
+hatch run stubs                         # Rewrites src/openjd/_openjd_rs.pyi
 hatch run stubs-check                   # Fails if the committed stub differs from a fresh generation
 
 hatch run test                          # Full suite — enforces the 94% coverage gate
@@ -234,7 +235,7 @@ cargo test   --manifest-path rust-bindings/Cargo.toml
 If you've changed a public binding signature, also regenerate the stubs:
 
 ```bash
-scripts/generate_stubs.sh
+hatch run stubs
 ```
 
 and commit the resulting `src/openjd/_openjd_rs.pyi`. CI's `stub_check` job runs

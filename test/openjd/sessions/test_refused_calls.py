@@ -27,20 +27,29 @@ from typing import Any, Callable, Optional
 
 import pytest
 
-from openjd import _openjd_rs
 from openjd._openjd_rs import (
     ActionState,
     ActionStatus,
+    BadCredentialsException,
     Session,
+    SessionError,
     SessionState,
     create_environment,
     decode_environment_template,
     deserialize_step,
 )
 
-# Registered at runtime by `register_renamed_exception`; the type stub doesn't
-# declare the exception classes.
-SessionError: type[Exception] = getattr(_openjd_rs, "SessionError")
+
+def test_session_exception_classes_type_check() -> None:
+    """The stub declares the two exception classes `lib.rs` registers with
+    `register_renamed_exception`, with the bases they have at run time.
+    Annotated so that ``hatch run typing`` checks the imports above."""
+    session_error: type[RuntimeError] = SessionError
+    bad_credentials: type[Exception] = BadCredentialsException
+    assert session_error.__mro__[1] is RuntimeError
+    assert bad_credentials.__mro__[1] is Exception
+    assert session_error.__module__ == "openjd.sessions._v1"
+    assert bad_credentials.__module__ == "openjd.sessions._v1"
 
 
 def _python(code: str) -> dict[str, Any]:

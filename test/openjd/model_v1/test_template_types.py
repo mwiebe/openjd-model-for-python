@@ -17,7 +17,9 @@ import pickle
 
 import pytest
 
+from openjd import _openjd_rs
 from openjd.expr import ExpressionError, FormatString
+from openjd.model._v1.job import EmbeddedFile as JobEmbeddedFile
 from openjd.model._v1 import decode_environment_template, decode_job_template
 from openjd.model._v1.template import (
     Action,
@@ -517,6 +519,17 @@ class TestConstructorSignaturesTypeCheck:
         ef = EmbeddedFile(name="f", type="TEXT", filename="run.sh", data=FormatString("x"))
         filename: str | None = ef.filename
         assert filename == "run.sh"
+        job_ef = JobEmbeddedFile(name="f", type="TEXT", filename="run.sh", data=FormatString("x"))
+        job_filename: str | None = job_ef.filename
+        assert job_filename == "run.sh"
+
+    def test_restored_module_functions(self) -> None:
+        assert "build_symbol_table" in _openjd_rs.__all__
+        assert "job_parameter_type_expr_spec" in _openjd_rs.__all__
+        spec: str | None = _openjd_rs.job_parameter_type_expr_spec("LIST[INT]")
+        assert spec == "list[int]"
+        table = _openjd_rs.build_symbol_table({"Param.N": "3"}, {"Param.N": "int"})
+        assert str(table["Param.N"]) == "3"
 
 
 class TestCapabilityNameIsAFormatString:

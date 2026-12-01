@@ -17,15 +17,19 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CHECK=0
-case "${1:-}" in
-    "") ;;
-    --check) CHECK=1 ;;
+case "$#:${1:-}" in
+    0:) ;;
+    1:--check) CHECK=1 ;;
     *) echo "usage: $0 [--check]" >&2; exit 2 ;;
 esac
 
 PYTHON="${PYTHON:-python3}"
 STUB=src/openjd/_openjd_rs.pyi
 
+if ! "$PYTHON" -c "" >/dev/null 2>&1; then
+    echo "error: cannot run Python interpreter '$PYTHON'; set PYTHON to a Python 3.10+ with black installed" >&2
+    exit 2
+fi
 if ! "$PYTHON" -m black --version >/dev/null 2>&1; then
     echo "error: black is not installed for $PYTHON; install the version requirements-testing.txt pins" >&2
     exit 2
@@ -62,7 +66,7 @@ sed -i 's/r#type/type/g' "$OUT"
 # kwarg in EnvironmentScript / StepScript constructors). Unlike
 # `r#type`, pyo3-stub-gen does not strip this one automatically.
 sed -i 's/r#let/let/g' "$OUT"
-sed -i '/"PyExprValueIter"/d; /"PyRangeExprIter"/d; /"PyStepParamSpaceIter"/d' "$OUT"
+sed -i '/"PyExprValueIter"/d; /"PyRangeExprIter"/d; /"PyStepParamSpaceIter"/d; /"PyIntRangeIter"/d' "$OUT"
 
 # Tighten `__next__` return types: pyo3-stub-gen reflects the Rust
 # `Option<T>` signature (where `None` triggers StopIteration in
@@ -117,7 +121,8 @@ sed -i 's|^# ruff: noqa: E501, F401, F403, F405$|# ruff: noqa: E501, F401, F403,
 # Append manually-tracked declarations for symbols that pyo3-stub-gen
 # does not see. These are runtime-registered in `lib.rs` via
 # `register_renamed_exception` (the four `openjd.expr` exception
-# classes plus the three `openjd.model._v1.errors` exception classes)
+# classes, the three `openjd.model._v1.errors` exception classes and
+# the two `openjd.sessions._v1` exception classes)
 # and via `m.add(...)` for the two integer constants. They are part
 # of the public binding surface but live behind macros that the stub
 # generator does not crawl, so without this block mypy reports
@@ -161,6 +166,10 @@ class FormatStringValidationError(builtins.ValueError): ...
 class DecodeValidationError(builtins.ValueError): ...
 class ModelValidationError(builtins.ValueError): ...
 class UnsupportedSchema(builtins.ValueError): ...
+
+# openjd.sessions._v1 exception classes.
+class SessionError(builtins.RuntimeError): ...
+class BadCredentialsException(builtins.Exception): ...
 
 # Integer constants from the openjd-expr crate, exposed at module
 # level for callers that want to inspect or override the limits.
