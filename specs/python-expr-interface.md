@@ -268,6 +268,14 @@ never raises (Python convention). This makes unresolved values
 safe to inspect in debuggers and tracebacks while still failing
 loudly anywhere a real value is expected.
 
+A Python list passed to `ExprValue(...)` builds a concrete list, so an
+element that is an unresolved value (an `ExprValue.unresolved(...)` or an
+`ExprType`), in the outer list or an inner one, raises `TypeError`, as the
+v0 reference does: `Cannot construct a list containing unresolved values.
+Use ExprValue.unresolved() to create unresolved list types for type
+checking.` Elements whose types don't join raise `TypeError`: `List
+contains incompatible types: int, string`.
+
 **How an unresolved operand propagates.** Three rules are worth stating,
 because each decides whether an expression errors or concludes unresolved,
 and all three changed in openjd-expr 0.10.0 (openjd-rs#407):

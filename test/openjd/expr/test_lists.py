@@ -939,10 +939,34 @@ class TestExprValueListConstructionErrors:
         with pytest.raises(TypeError, match="incompatible types"):
             ExprValue([1, "hello"])
 
+    _UNRESOLVED_MESSAGE = (
+        "Cannot construct a list containing unresolved values. "
+        "Use ExprValue.unresolved() to create unresolved list types for type checking."
+    )
+
+    def test_mixed_int_string_message(self) -> None:
+        with pytest.raises(TypeError) as exc_info:
+            ExprValue([1, "hello"])
+        assert str(exc_info.value) == "List contains incompatible types: int, string"
+
     def test_list_with_unresolved_first_raises_type_error(self) -> None:
-        with pytest.raises(TypeError, match="unresolved"):
+        with pytest.raises(TypeError) as exc_info:
             ExprValue([ExprValue.unresolved(ExprType("int")), 42])
+        assert str(exc_info.value) == self._UNRESOLVED_MESSAGE
 
     def test_list_with_unresolved_later_raises_type_error(self) -> None:
-        with pytest.raises(TypeError, match="unresolved"):
+        with pytest.raises(TypeError) as exc_info:
             ExprValue([42, ExprValue.unresolved(ExprType("int"))])
+        assert str(exc_info.value) == self._UNRESOLVED_MESSAGE
+
+    def test_inner_list_with_unresolved_raises_type_error(self) -> None:
+        # An inner Python list is built element by element too.
+        with pytest.raises(TypeError) as exc_info:
+            ExprValue([[1], [2, ExprValue.unresolved(ExprType("int"))]])
+        assert str(exc_info.value) == self._UNRESOLVED_MESSAGE
+
+    def test_typed_list_with_unresolved_raises_type_error(self) -> None:
+        # The ``type=`` constructor path builds the list the same way.
+        with pytest.raises(TypeError) as exc_info:
+            ExprValue([42, ExprValue.unresolved(ExprType("int"))], type=ExprType("list[int]"))
+        assert str(exc_info.value) == self._UNRESOLVED_MESSAGE

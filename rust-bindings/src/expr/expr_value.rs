@@ -27,33 +27,34 @@ fn find_path_format(v: &ExprValue) -> Option<PathFormat> {
     }
 }
 
+/// The message openjd-expr's `ExprValue::make_list` gives for an
+/// unresolved element.
+const MAKE_LIST_UNRESOLVED: &str = "make_list expected concrete elements, got unresolved";
+
 /// Wrap an `ExprValue::make_list` error in a `TypeError`, rewriting
 /// the upstream "make_list expected X element, got Y" message into
-/// the reference's "List contains incompatible types: X, Y" form.
-/// Errors mentioning unresolved elements rewrite to the reference's
-/// "Cannot construct a list containing unresolved values" message.
+/// the reference's "List contains incompatible types: X, Y" form, and
+/// the upstream message for an unresolved element
+/// ([`MAKE_LIST_UNRESOLVED`]) into the reference's "Cannot construct a
+/// list containing unresolved values" message.
 fn make_list_err_to_py(e: openjd_expr::error::ExpressionError) -> PyErr {
     let msg = e.to_string();
     // Strip the caret/source-line decoration upstream may attach;
     // we only care about the headline.
     let headline = msg.split('\n').next().unwrap_or(&msg);
-    let rewritten = if let Some(rest) = headline.strip_prefix("make_list expected ") {
-        // "X element, got Y" — extract X and Y.
-        if let Some((expected, got_part)) = rest.split_once(" element, got ") {
-            if got_part == "unresolved" {
-                "Cannot construct a list containing unresolved values. \
-                Use ExprValue.unresolved() to create unresolved list types \
-                for type checking."
-                    .to_string()
-            } else {
-                format!(
-                    "List contains incompatible types: {}, {}",
-                    expected, got_part
-                )
-            }
-        } else {
-            headline.to_string()
-        }
+    let rewritten = if headline == MAKE_LIST_UNRESOLVED {
+        "Cannot construct a list containing unresolved values. \
+        Use ExprValue.unresolved() to create unresolved list types \
+        for type checking."
+            .to_string()
+    } else if let Some((expected, got_part)) = headline
+        .strip_prefix("make_list expected ")
+        .and_then(|rest| rest.split_once(" element, got "))
+    {
+        format!(
+            "List contains incompatible types: {}, {}",
+            expected, got_part
+        )
     } else {
         headline.to_string()
     };
