@@ -810,6 +810,8 @@ class TestExprTypeArityValidation:
         t = ExprType("(int) -> int")
         assert t.type_code == TypeCode.SIGNATURE
         assert t.type_code.name == "SIGNATURE"
+        # The last member, after TYPEVAR_T3 (15).
+        assert TypeCode.SIGNATURE == 16
         assert t.type_params == [ExprType("int"), ExprType("int")]
         assert ExprType(TypeCode.SIGNATURE, [ExprType("int"), ExprType("int")]) == t
 
