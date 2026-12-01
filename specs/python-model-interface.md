@@ -196,7 +196,11 @@ literal path in the worker's path format, which isn't known at decode, so
 checked only at run time. A TEMPLATE-scope field, such as the job name or a
 step's `let`, reads a literal path as POSIX and evaluates it at decode, so
 `{{ bool(path("/tmp")) }}` as a job name fails (openjd-rs#611). The v0
-reference applies the same rule.
+reference applies the same rule. One exception here: an environment
+`variables` value whose type is `noreturn`, such as `{{ bool(path("/tmp"))
+}}`, fails at decode with `Cannot coerce noreturn to string`, while the
+same expression in `args` or embedded-file `data` decodes; v0 decodes all
+three.
 
 #### `decode_job_template_str`
 
@@ -322,9 +326,11 @@ absolute default is returned as written, and a relative one may escape
 `job_template_dir` with `..`. A relative submitted
 value is joined to `current_working_dir`. Joined values are lexically
 normalized as `posixpath.normpath` or `ntpath.normpath` normalizes them,
-so with a relative `current_working_dir` a `..` with nothing before it to
-cancel is kept (`../x` stays `../x`) and an empty result is `.`; an
-absolute submitted value is returned as written. `minLength` and
+so with a relative `current_working_dir` such as `rel/dir` a `..` with
+nothing before it to cancel is kept (`../../../x` is `../x`) and an empty
+result is `.`. A `current_working_dir` of `.` leaves a relative value as
+submitted, as v0 does; an absolute submitted value is returned as
+written. `minLength` and
 `maxLength` count characters, not UTF-8 bytes, as v0 does (openjd-rs#615). A default's
 constraints are checked against the joined value. URI values are refused. Violations raise `DecodeValidationError` (openjd-rs#421).
 

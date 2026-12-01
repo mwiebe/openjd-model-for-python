@@ -219,6 +219,20 @@ class TestFormatString:
         assert FormatString("{{Param.A + Param.B}}").has_complex_expressions()
 
     @pytest.mark.parametrize(
+        "raw,complex_",
+        [
+            pytest.param("{{  Param.X  }}", False, id="white space"),
+            pytest.param("{{ (Param.X) }}", True, id="parentheses"),
+            pytest.param("{{ Param.X # c\n }}", True, id="comment"),
+        ],
+    )
+    def test_a_bare_name_is_judged_by_how_it_is_written(self, raw: str, complex_: bool) -> None:
+        """openjd-rs#633."""
+        fs = FormatString(raw)
+        assert fs.has_complex_expressions() is complex_
+        assert fs.expression_names() == ["Param.X"]
+
+    @pytest.mark.parametrize(
         "raw, count",
         [
             ("hello", 1),

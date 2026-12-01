@@ -142,12 +142,13 @@ pub(crate) fn py_preprocess_job_parameters(
     // supplied — earlier versions rewrote `"."` to `""` here, which
     // leaked into the diagnostic as an empty placeholder.
     let tdir = job_template_dir.to_str().unwrap_or("");
-    // ``current_working_dir`` keeps the `"."` → `""` rewrite. The
-    // CWD never appears in any error message, and upstream's
-    // PATH-value handling treats an empty CWD as "skip the join"
-    // (see ``preprocess_job_parameters`` in the upstream crate);
-    // a literal `"."` would prepend `./` to relative path values,
-    // diverging from the v0 reference's behaviour.
+    // A ``current_working_dir`` of `"."` is passed as `""`, which
+    // upstream's PATH-value handling reads as "skip the join" (see
+    // ``preprocess_job_parameters`` in the upstream crate), so a
+    // relative value comes back as submitted, as in the v0 reference.
+    // Passed as `"."` it would be joined and normalized instead
+    // (`sub/..` would become `.`). The CWD never appears in an error
+    // message.
     let cwd_str = current_working_dir.to_str().unwrap_or("");
     let cwd = if cwd_str == "." { "" } else { cwd_str };
     let path_opts = PathParameterOptions {

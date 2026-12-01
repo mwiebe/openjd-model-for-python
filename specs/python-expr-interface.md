@@ -865,6 +865,13 @@ result.item()             # 43
 result.type.type_code     # TypeCode.INT
 ```
 
+`has_complex_expressions()` is `False` only when every interpolation is
+written as a dotted name, with white space allowed between its tokens. A
+name in parentheses, or one with a comment or a line continuation, is
+complex: `FormatString("{{ (Param.X) }}").has_complex_expressions()` is
+`True`. `expression_names()` still lists `Param.X` there, because it reads
+what the expression means rather than how it is written (openjd-rs#633).
+
 **Static validation.** ``validate_expressions(symtab, *, profile=None)``
 walks every ``{{...}}`` segment and evaluates it
 against the supplied symbol table, raising
