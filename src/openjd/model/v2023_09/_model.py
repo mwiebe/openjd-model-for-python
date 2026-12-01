@@ -2743,8 +2743,10 @@ class JobIntParameterDefinition(NameIdentifierLengthMixin, OpenJDModel_v2023_09)
         """``value`` read as an ``<intstring>`` (Template Schemas §7.5) when it
         is a string, else ``value``. Pydantic's own string-to-int coercion is
         not used because it also reads digit separators (``"3_0"``) and
-        ``"3.0"``. A string that is not an ``<intstring>``, or has more digits
-        than ``int()`` converts, gets the error pydantic gives for it."""
+        ``"3.0"``. A string that is not an ``<intstring>`` gets pydantic's
+        message for a string that is not an integer, and an ``<intstring>``
+        with more digits than ``int()`` converts gets pydantic's message for
+        one that is too large."""
         if isinstance(value, str):
             parsed = parse_int_string(value)
             if parsed is None:

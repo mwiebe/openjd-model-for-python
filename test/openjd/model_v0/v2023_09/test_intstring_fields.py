@@ -201,11 +201,7 @@ class TestChunksResolved:
     @pytest.mark.parametrize("field", _CHUNKS_FIELDS)
     @pytest.mark.parametrize(
         "value,expected",
-        [p for p in _ACCEPTED if p.values[1] > 0]
-        + [
-            pytest.param("3.0", 3, id="whole-number float"),
-            pytest.param(" +3.00 ", 3, id="whole-number float with sign and white space"),
-        ],
+        [p for p in _ACCEPTED if p.values[1] > 0],
     )
     def test_accepted(self, field: str, value: str, expected: int) -> None:
         resolved = self._resolved(self._create(field, value), field)
@@ -213,10 +209,27 @@ class TestChunksResolved:
         assert resolved == expected
 
     @pytest.mark.parametrize("field", _CHUNKS_FIELDS)
-    @pytest.mark.parametrize("value", ("3.0", "4.00"))
-    def test_whole_number_float_parameter(self, field: str, value: str) -> None:
+    @pytest.mark.parametrize(
+        "value,expected",
+        (
+            pytest.param("3", 3, id="integer"),
+            pytest.param("3.0", 3, id="whole number"),
+            pytest.param(" +4.00 ", 4, id="whole number with sign and white space"),
+        ),
+    )
+    def test_whole_number_float_parameter(self, field: str, value: str, expected: int) -> None:
         resolved = self._resolved(self._create(field, value, param_type="FLOAT"), field)
-        assert resolved == int(float(value))
+        assert type(resolved) is int
+        assert resolved == expected
+
+    @pytest.mark.parametrize("field", _CHUNKS_FIELDS)
+    @pytest.mark.xfail(
+        strict=True,
+        reason="The resolved text does not say the value was a STRING, so it is read like a FLOAT.",
+    )
+    def test_whole_number_string_parameter_is_refused(self, field: str) -> None:
+        with pytest.raises(DecodeValidationError):
+            self._create(field, "3.0")
 
     @pytest.mark.parametrize("field", _CHUNKS_FIELDS)
     @pytest.mark.parametrize(
@@ -354,9 +367,10 @@ class TestIntJobParameterDefinition:
         )
 
     @pytest.mark.parametrize("field", _INT_PARAM_FIELDS)
-    def test_more_digits_than_int_converts(self, field: str) -> None:
+    @pytest.mark.parametrize("value", ("1" * 5000, " -" + "1" * 4301 + " "))
+    def test_more_digits_than_int_converts(self, field: str, value: str) -> None:
         loc = f"{field}[0]" if field == "allowedValues" else field
-        assert _decode_error(_int_param_template(self._fields(field, "1" * 5000))) == (
+        assert _decode_error(_int_param_template(self._fields(field, value))) == (
             f"1 validation errors for JobTemplate\nparameterDefinitions[0] -> INT -> {loc}:\n"
             "\tUnable to parse input string as an integer, exceeded maximum size"
         )
@@ -375,8 +389,18 @@ class TestIntJobParameterDefinition:
             (("allowedValues", 0), _PYDANTIC_INT_MSG),
             (("allowedValues", 1), "Value error, Value must be an integer or integer string."),
         ]
+
+    @pytest.mark.parametrize(
+        "make_value",
+        (
+            pytest.param(lambda: (" 3 ", 4), id="tuple"),
+            pytest.param(lambda: iter([" 3 ", 4]), id="iterator"),
+            pytest.param(lambda: (v for v in [" 3 ", 4]), id="generator"),
+        ),
+    )
+    def test_allowed_values_any_sequence_is_accepted(self, make_value: Any) -> None:
         definition = JobIntParameterDefinition(
-            name="N", type=JobParameterType.INT, allowedValues=(" 3 ", 4)
+            name="N", type=JobParameterType.INT, allowedValues=make_value()
         )
         assert definition.allowedValues == [3, 4]
 

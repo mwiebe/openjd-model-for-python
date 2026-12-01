@@ -68,7 +68,9 @@ def read_resolved_int_string(value: Any) -> Any:
 
     A resolved value is text, so a whole-number FLOAT value arrives spelled as
     a float, such as ``"3.0"``. That is read as its integer, as openjd-rs reads
-    a whole-number float here.
+    a whole-number FLOAT value here. The text does not say what type the value
+    had, so a STRING value ``"3.0"`` is read the same way, which openjd-rs
+    refuses.
     """
     if type(value) is str:
         parsed = parse_int_string(value)
