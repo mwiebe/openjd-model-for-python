@@ -9,6 +9,8 @@
 # * `multiple-versions` stays on `allow`. The bindings dep graph is much
 #   smaller than openjd-rs's (no AWS SDK), but pyo3-stub-gen brings in
 #   some duplicate transitives that are not actionable here.
+# * `[advisories]` sets `unmaintained` and `unsound` to "all", where
+#   openjd-rs keeps cargo-deny's "workspace" default.
 
 [licenses]
 version = 2
@@ -34,6 +36,10 @@ multiple-versions = "allow"
 
 [advisories]
 version = 2
+# The wheel ships every crate in the graph, so check transitive ones too
+# (cargo-deny's default for both is "workspace", direct dependencies only).
+unmaintained = "all"
+unsound = "all"
 
 [sources]
 unknown-registry = "deny"
