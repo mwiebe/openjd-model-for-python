@@ -52,6 +52,9 @@ def parse_int_string(value: str) -> Optional[int]:
 
 _INT_FMTSTRING_TYPE_WRONG_MSG = "Value must be an integer or a string containing an integer."
 
+# A whole-number FLOAT value as a format string renders it, such as "3.0".
+_WHOLE_DECIMAL_STRING_RE = re.compile(r"([+-]?[0-9]+)\.0+")
+
 
 def read_resolved_int_string(value: Any) -> Any:
     """Reads the string a Format String resolved to, for a field typed
@@ -62,9 +65,17 @@ def read_resolved_int_string(value: Any) -> Any:
     annotated before-validator. Any other value, including a ``FormatString``
     while a template is parsed, is returned unchanged for the field's own
     validators.
+
+    A resolved value is text, so a whole-number FLOAT value arrives spelled as
+    a float, such as ``"3.0"``. That is read as its integer, as openjd-rs reads
+    a whole-number float here.
     """
     if type(value) is str:
         parsed = parse_int_string(value)
+        if parsed is None:
+            whole = _WHOLE_DECIMAL_STRING_RE.fullmatch(value.strip(NUMERIC_STRING_WHITE_SPACE))
+            if whole is not None:
+                parsed = parse_int_string(whole.group(1))
         if parsed is None:
             raise ValueError(_INT_FMTSTRING_TYPE_WRONG_MSG)
         return parsed

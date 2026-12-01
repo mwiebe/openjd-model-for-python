@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from openjd.model import (
     ParameterValue,
@@ -17,6 +18,7 @@ from openjd.model import (
 )
 from openjd.model._errors import DecodeValidationError
 from openjd.model._internal import int_string_parts, parse_int_string
+from openjd.model.v2023_09 import JobIntParameterDefinition, JobParameterType
 
 # Strings that are an <intstring>, and the integer each denotes.
 _ACCEPTED = (
@@ -182,32 +184,53 @@ class TestChunksResolved:
     is created (Template Schemas §7.5, item 2)."""
 
     @staticmethod
-    def _create(field: str, value: str) -> Any:
-        chunks = {"defaultTaskCount": 5, field: "{{Param.S}}"}
-        template = _decode(_chunk_template(chunks))
+    def _create(field: str, value: str, param_type: str = "STRING") -> Any:
+        template = _chunk_template({"defaultTaskCount": 5, field: "{{Param.S}}"})
+        template["parameterDefinitions"] = [{"name": "S", "type": param_type}]
         return create_job(
-            job_template=template,
-            job_parameter_values={"S": ParameterValue(type=ParameterValueType.STRING, value=value)},
+            job_template=_decode(template),
+            job_parameter_values={
+                "S": ParameterValue(type=ParameterValueType(param_type), value=value)
+            },
         )
 
+    @staticmethod
+    def _resolved(job: Any, field: str) -> Any:
+        return getattr(job.steps[0].parameterSpace.taskParameterDefinitions["F"].chunks, field)
+
     @pytest.mark.parametrize("field", _CHUNKS_FIELDS)
-    @pytest.mark.parametrize("value,expected", (("3", 3), (" 3 ", 3), ("+3", 3), ("03", 3)))
+    @pytest.mark.parametrize(
+        "value,expected",
+        [p for p in _ACCEPTED if p.values[1] > 0]
+        + [
+            pytest.param("3.0", 3, id="whole-number float"),
+            pytest.param(" +3.00 ", 3, id="whole-number float with sign and white space"),
+        ],
+    )
     def test_accepted(self, field: str, value: str, expected: int) -> None:
-        job = self._create(field, value)
-        resolved = getattr(job.steps[0].parameterSpace.taskParameterDefinitions["F"].chunks, field)
+        resolved = self._resolved(self._create(field, value), field)
         assert type(resolved) is int
         assert resolved == expected
 
     @pytest.mark.parametrize("field", _CHUNKS_FIELDS)
+    @pytest.mark.parametrize("value", ("3.0", "4.00"))
+    def test_whole_number_float_parameter(self, field: str, value: str) -> None:
+        resolved = self._resolved(self._create(field, value, param_type="FLOAT"), field)
+        assert resolved == int(float(value))
+
+    @pytest.mark.parametrize("field", _CHUNKS_FIELDS)
     @pytest.mark.parametrize(
         "value",
-        (
-            pytest.param("3_0", id="digit separator"),
-            pytest.param("\u0663", id="arabic-indic digit"),
-            pytest.param("\x1c3", id="U+001C before"),
-            pytest.param("3.0", id="decimal point"),
+        [p for p in _REFUSED if p.values[0] != "3.0"]
+        + [
             pytest.param("abc", id="not a number"),
-        ),
+            pytest.param("3.5", id="fraction"),
+            pytest.param("3.", id="decimal point only"),
+            pytest.param("3.0e0", id="exponent"),
+            pytest.param("3_0.0", id="digit separator in a float"),
+            pytest.param("\u0663.0", id="arabic-indic digit in a float"),
+            pytest.param("\x1c3.0", id="U+001C before a float"),
+        ],
     )
     def test_refused(self, field: str, value: str) -> None:
         with pytest.raises(DecodeValidationError) as excinfo:
@@ -216,6 +239,23 @@ class TestChunksResolved:
             "1 validation errors for JobTemplate\n"
             f"steps[0] -> parameterSpace -> taskParameterDefinitions[0] -> chunks -> {field}:\n"
             f"\t{_INT_FMTSTRING_MSG}"
+        )
+
+    @pytest.mark.parametrize(
+        "field,value,minimum",
+        (
+            pytest.param("defaultTaskCount", " 0 ", 1, id="defaultTaskCount"),
+            pytest.param("defaultTaskCount", "0.0", 1, id="defaultTaskCount whole-number float"),
+            pytest.param("targetRuntimeSeconds", "-1", 0, id="targetRuntimeSeconds"),
+        ),
+    )
+    def test_below_minimum(self, field: str, value: str, minimum: int) -> None:
+        with pytest.raises(DecodeValidationError) as excinfo:
+            self._create(field, value)
+        assert str(excinfo.value) == (
+            "1 validation errors for JobTemplate\n"
+            f"steps[0] -> parameterSpace -> taskParameterDefinitions[0] -> chunks -> {field}:\n"
+            f"\tInput should be greater than or equal to {minimum}"
         )
 
 
@@ -312,6 +352,33 @@ class TestIntJobParameterDefinition:
             "1 validation errors for JobTemplate\n"
             "parameterDefinitions[0] -> INT -> allowedValues:\n\tInput should be a valid list"
         )
+
+    @pytest.mark.parametrize("field", _INT_PARAM_FIELDS)
+    def test_more_digits_than_int_converts(self, field: str) -> None:
+        loc = f"{field}[0]" if field == "allowedValues" else field
+        assert _decode_error(_int_param_template(self._fields(field, "1" * 5000))) == (
+            f"1 validation errors for JobTemplate\nparameterDefinitions[0] -> INT -> {loc}:\n"
+            "\tUnable to parse input string as an integer, exceeded maximum size"
+        )
+
+    @pytest.mark.parametrize(
+        "value",
+        (
+            pytest.param(("3_0", True, " 4 "), id="tuple"),
+            pytest.param(iter(["3_0", True, " 4 "]), id="iterator"),
+        ),
+    )
+    def test_allowed_values_any_sequence_is_read(self, value: Any) -> None:
+        with pytest.raises(ValidationError) as excinfo:
+            JobIntParameterDefinition(name="N", type=JobParameterType.INT, allowedValues=value)
+        assert [(e["loc"], e["msg"]) for e in excinfo.value.errors()] == [
+            (("allowedValues", 0), _PYDANTIC_INT_MSG),
+            (("allowedValues", 1), "Value error, Value must be an integer or integer string."),
+        ]
+        definition = JobIntParameterDefinition(
+            name="N", type=JobParameterType.INT, allowedValues=(" 3 ", 4)
+        )
+        assert definition.allowedValues == [3, 4]
 
     def test_default_is_checked_against_the_read_bounds(self) -> None:
         template = _int_param_template({"minValue": " +5 ", "default": "04"})
