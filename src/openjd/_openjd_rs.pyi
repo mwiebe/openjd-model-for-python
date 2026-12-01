@@ -156,6 +156,7 @@ class Action:
         timeout: typing.Optional[FormatString] = None,
         cancelation: typing.Optional[CancelationMode] = None,
     ) -> Action: ...
+    def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class ActionResult:
@@ -382,7 +383,20 @@ class CancelationMode:
     @property
     def mode(self) -> builtins.str: ...
     @property
-    def notify_period_in_seconds(self) -> typing.Optional[builtins.str]: ...
+    def notify_period_in_seconds(self) -> typing.Optional[builtins.str]:
+        r"""
+        The notify period as written, an unresolved format string such as
+        ``"30"`` or ``"{{Param.Grace}}"``. ``None`` for ``TERMINATE`` and
+        when the template gives no period.
+        """
+
+    @property
+    def notifyPeriodInSeconds(self) -> typing.Optional[builtins.str]:
+        r"""
+        Alias of ``notify_period_in_seconds``.
+        """
+
+    def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class ChunkIntTaskParameter:
@@ -515,6 +529,21 @@ class Environment:
     def script(self) -> typing.Optional[EnvironmentScript]: ...
     @property
     def variables(self) -> typing.Optional[builtins.dict[builtins.str, builtins.str]]: ...
+    @property
+    def resolved_symtab(self) -> typing.Optional[SerializedSymbolTable]:
+        r"""
+        The symbols this environment's format strings and ``let`` bindings
+        reference that ``create_job`` can resolve, with their values.
+        ``Session.*`` and PATH-typed ``Param.*`` aren't in it; the session
+        binds them. A reference to a PATH-typed ``Param.X`` brings in
+        ``RawParam.X``. In a job from ``create_job``, each job environment has
+        one and each step environment has none, because its step's
+        ``resolved_symtab`` covers its symbols. An environment from
+        ``_openjd_rs.create_environment`` has none, and one from
+        ``_openjd_rs.deserialize_step`` has whatever the serialized step
+        carries.
+        """
+
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -566,6 +595,8 @@ class EnvironmentActions:
         Alias of ``on_wrap_env_exit``.
         """
 
+    def __repr__(self) -> builtins.str: ...
+
 @typing.final
 class EnvironmentScript:
     @property
@@ -587,6 +618,7 @@ class EnvironmentScript:
     def embedded_files(self) -> typing.Optional[builtins.list[EmbeddedFile]]: ...
     @property
     def embeddedFiles(self) -> typing.Optional[builtins.list[EmbeddedFile]]: ...
+    def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class EnvironmentTemplate:
@@ -2499,7 +2531,15 @@ class Step:
     @property
     def resolvedBindings(self) -> typing.Optional[builtins.list[builtins.str]]: ...
     @property
-    def resolved_symtab(self) -> typing.Optional[SerializedSymbolTable]: ...
+    def resolved_symtab(self) -> typing.Optional[SerializedSymbolTable]:
+        r"""
+        The symbols this step's script, step environments and ``let``
+        bindings reference that ``create_job`` can resolve, with their
+        values. ``Task.*``, ``Session.*`` and PATH-typed ``Param.*`` aren't
+        in it; the session binds them. A reference to a PATH-typed
+        ``Param.X`` brings in ``RawParam.X``.
+        """
+
     @property
     def parameterSpace(self) -> typing.Optional[StepParameterSpace]: ...
     @property

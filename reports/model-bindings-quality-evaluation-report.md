@@ -370,6 +370,10 @@ divergence flagged in §8.
   to string`; v0 decodes it. The spec documents it.
 * **A `current_working_dir` of `.`** — v1 returns a relative PATH value as
   submitted, `.` segments included; v0 drops `.` segments.
+* **Job-time `CancelationMode.notifyPeriodInSeconds`** — v1 returns the
+  period as written, a `str` (`"5"`), under both spellings; v0's
+  `CancelationMethodNotifyThenTerminate.notifyPeriodInSeconds` is an `int` (`5`)
+  when the template gives a number. The spec documents it.
 
 ## 6. Build and Test Results
 

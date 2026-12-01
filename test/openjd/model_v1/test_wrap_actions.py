@@ -164,7 +164,11 @@ class TestWrapHooksOnCreatedJob:
             assert action.cancelation is not None
             assert str(action.cancelation.mode) == "{{WrappedAction.Cancelation.Mode}}"
             assert (
-                str(action.cancelation.notify_period_in_seconds)
+                action.cancelation.notify_period_in_seconds
+                == "{{WrappedAction.Cancelation.NotifyPeriodInSeconds}}"
+            )
+            assert (
+                action.cancelation.notifyPeriodInSeconds
                 == "{{WrappedAction.Cancelation.NotifyPeriodInSeconds}}"
             )
 

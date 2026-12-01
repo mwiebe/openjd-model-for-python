@@ -144,6 +144,11 @@ impl PyStep {
         self.inner.script.let_bindings.clone()
     }
 
+    /// The symbols this step's script, step environments and ``let``
+    /// bindings reference that ``create_job`` can resolve, with their
+    /// values. ``Task.*``, ``Session.*`` and PATH-typed ``Param.*`` aren't
+    /// in it; the session binds them. A reference to a PATH-typed
+    /// ``Param.X`` brings in ``RawParam.X``.
     #[getter]
     fn resolved_symtab(&self) -> Option<crate::expr::PySerializedSymbolTable> {
         self.inner
@@ -390,6 +395,10 @@ impl PyAction {
             .as_ref()
             .map(|c| PyCancelationMode { inner: c.clone() })
     }
+
+    fn __repr__(&self) -> String {
+        format!("Action(command={:?})", self.inner.command.raw())
+    }
 }
 
 // ── PyEnvironment ──
@@ -429,6 +438,24 @@ impl PyEnvironment {
                 .map(|(k, v)| (k.clone(), v.raw().to_string()))
                 .collect()
         })
+    }
+
+    /// The symbols this environment's format strings and ``let`` bindings
+    /// reference that ``create_job`` can resolve, with their values.
+    /// ``Session.*`` and PATH-typed ``Param.*`` aren't in it; the session
+    /// binds them. A reference to a PATH-typed ``Param.X`` brings in
+    /// ``RawParam.X``. In a job from ``create_job``, each job environment has
+    /// one and each step environment has none, because its step's
+    /// ``resolved_symtab`` covers its symbols. An environment from
+    /// ``_openjd_rs.create_environment`` has none, and one from
+    /// ``_openjd_rs.deserialize_step`` has whatever the serialized step
+    /// carries.
+    #[getter]
+    fn resolved_symtab(&self) -> Option<crate::expr::PySerializedSymbolTable> {
+        self.inner
+            .resolved_symtab
+            .as_ref()
+            .map(|st| crate::expr::PySerializedSymbolTable { inner: st.clone() })
     }
 
     fn __repr__(&self) -> String {
@@ -487,6 +514,10 @@ impl PyEnvironmentScript {
     #[pyo3(name = "embeddedFiles")]
     fn embedded_files_camel(&self) -> Option<Vec<PyEmbeddedFile>> {
         self.embedded_files()
+    }
+
+    fn __repr__(&self) -> String {
+        "EnvironmentScript(...)".to_string()
     }
 }
 
@@ -584,6 +615,27 @@ impl PyEnvironmentActions {
     fn on_wrap_env_exit_camel(&self) -> Option<PyAction> {
         self.on_wrap_env_exit()
     }
+
+    fn __repr__(&self) -> String {
+        let a = &self.inner;
+        format!(
+            "EnvironmentActions(on_enter={}, on_exit={}, on_wrap_env_enter={}, \
+             on_wrap_task_run={}, on_wrap_env_exit={})",
+            action_repr(a.on_enter.as_ref()),
+            action_repr(a.on_exit.as_ref()),
+            action_repr(a.on_wrap_env_enter.as_ref()),
+            action_repr(a.on_wrap_task_run.as_ref()),
+            action_repr(a.on_wrap_env_exit.as_ref()),
+        )
+    }
+}
+
+/// ``Action.__repr__`` of an optional action, or ``None``.
+fn action_repr(action: Option<&job::Action>) -> String {
+    action.map_or_else(
+        || "None".to_string(),
+        |a| PyAction { inner: a.clone() }.__repr__(),
+    )
 }
 
 // ── PyEmbeddedFile ──
@@ -1170,6 +1222,9 @@ impl PyCancelationMode {
         }
     }
 
+    /// The notify period as written, an unresolved format string such as
+    /// ``"30"`` or ``"{{Param.Grace}}"``. ``None`` for ``TERMINATE`` and
+    /// when the template gives no period.
     #[getter]
     fn notify_period_in_seconds(&self) -> Option<String> {
         match &self.inner {
@@ -1183,6 +1238,29 @@ impl PyCancelationMode {
                 .as_ref()
                 .map(|t| t.raw().to_string()),
             _ => None,
+        }
+    }
+
+    /// Alias of ``notify_period_in_seconds``.
+    #[getter]
+    #[pyo3(name = "notifyPeriodInSeconds")]
+    fn notify_period_in_seconds_camel(&self) -> Option<String> {
+        self.notify_period_in_seconds()
+    }
+
+    fn __repr__(&self) -> String {
+        let period = self
+            .notify_period_in_seconds()
+            .map_or_else(|| "None".to_string(), |p| format!("{p:?}"));
+        match &self.inner {
+            job::CancelationMode::Terminate => "CancelationMode(mode='TERMINATE')".to_string(),
+            job::CancelationMode::NotifyThenTerminate { .. } => format!(
+                "CancelationMode(mode='NOTIFY_THEN_TERMINATE', notify_period_in_seconds={period})"
+            ),
+            job::CancelationMode::DeferredMode { mode, .. } => format!(
+                "CancelationMode(mode={:?}, notify_period_in_seconds={period})",
+                mode.raw()
+            ),
         }
     }
 }

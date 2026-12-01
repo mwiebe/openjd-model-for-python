@@ -647,11 +647,14 @@ to enumerate per name.
 
 Both snake_case and camelCase property accessors are provided.
 Constructors that take template-shape kwargs (e.g. ``StepActions``,
-``EnvironmentActions``, ``StepScript``, ``EnvironmentScript``,
-``EmbeddedFile``) accept either the snake-case form or the
-camelCase alias used by v0 (Pydantic) and the JSON template
+``StepScript``, ``EmbeddedFile``) accept either the snake-case form
+or the camelCase alias used by v0 (Pydantic) and the JSON template
 schema. If both flavours of the same field are passed, the
-snake-case form wins.
+snake-case form wins. Like ``Job``, ``Step`` and ``CancelationMode``,
+the job-time ``Environment``, ``EnvironmentScript`` and
+``EnvironmentActions`` have no constructor (calling one raises
+``TypeError``); they come from ``create_job``,
+``_openjd_rs.create_environment`` or ``_openjd_rs.deserialize_step``.
 
 ### `Job`
 
@@ -682,7 +685,7 @@ step.stepEnvironments       # Optional[list[Environment]]
 step.dependencies           # Optional[list[StepDependency]]
 step.host_requirements      # Optional[HostRequirements] (alias: hostRequirements)
 step.resolvedBindings       # Optional[list[str]] — let binding strings
-step.resolved_symtab        # Optional[SymbolTable] — resolved at step scope
+step.resolved_symtab        # Optional[SerializedSymbolTable] — resolved at step scope
 ```
 
 `Step` defines `__eq__` and `__hash__` by **name only** — two
@@ -727,7 +730,19 @@ env.name                    # "PythonVenv"
 env.description             # Optional[str]
 env.script                  # Optional[EnvironmentScript]
 env.variables               # Optional[dict[str, str]]
+env.resolved_symtab         # Optional[SerializedSymbolTable]
 ```
+
+`resolved_symtab` holds the symbols the environment's format strings
+and `let` bindings reference that `create_job` can resolve, with their
+values. `Session.*` and PATH-typed `Param.*` aren't in it, because the
+session binds them; a reference to a PATH-typed `Param.X` brings in
+`RawParam.X`. In a job from `create_job`, each job environment has one
+(empty when the environment references no such symbols) and each step
+environment has none, because its step's `resolved_symtab` covers its
+symbols. An environment from `_openjd_rs.create_environment` has none,
+and one from `_openjd_rs.deserialize_step` has whatever the serialized
+step carries.
 
 ### `EnvironmentScript` / `EnvironmentActions`
 
@@ -889,9 +904,17 @@ dep.dependsOn               # "PreviousStep"
 
 ```python
 cancel = action.cancelation
-cancel.mode                 # "TERMINATE" or "NOTIFY_THEN_TERMINATE"
-cancel.notify_period_in_seconds  # Optional[int]
+cancel.mode                 # "TERMINATE", "NOTIFY_THEN_TERMINATE", or the unresolved
+                            # format string of a mode an expression decides
+cancel.notify_period_in_seconds  # Optional[str] (alias: notifyPeriodInSeconds)
 ```
+
+`notify_period_in_seconds` is the period as the template writes it, an
+unresolved format string such as `"30"` or `"{{Param.Grace}}"`, so it is
+a `str` even when the template gives a number. It is `None` for
+`TERMINATE` and when no period is given. This differs from v0, whose
+`CancelationMethodNotifyThenTerminate.notifyPeriodInSeconds` is an `int` when
+the template gives a number (`5` where v1 gives `"5"`).
 
 ### `HostRequirements` / `AmountRequirement` / `AttributeRequirement`
 

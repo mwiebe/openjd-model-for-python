@@ -621,7 +621,8 @@ def create_job_with_symbol_tables(
     hand them to a session on another host.
 
     This mirrors ``openjd-rs``, whose ``create_job`` attaches the step-scope
-    table to each ``Step`` as ``resolved_symtab``. The tables are returned
+    table to each ``Step`` as ``resolved_symtab``, and a table to each job
+    environment as ``Environment.resolved_symtab``. The tables are returned
     separately here rather than added to the ``Job`` model so that the model's
     serialized form does not change.
 
