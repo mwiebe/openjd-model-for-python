@@ -7,7 +7,9 @@ from openjd.model._v1 import (
     decode_environment_template,
     decode_job_template,
     merge_job_parameter_definitions,
+    preprocess_job_parameters,
 )
+from openjd.model._v1.errors import DecodeValidationError
 from openjd.model._v1.template import (
     EnvironmentTemplate,
     JobTemplate,
@@ -398,3 +400,71 @@ class TestMergeDescriptionPropagation:
         )
         [m] = merge_job_parameter_definitions(job_template=t)
         assert "description" not in m
+
+
+# For each parameter type with allowedValues: the definitions' value lists, in merge order.
+# The first two have no values in common, and every later list overlaps one of them.
+_ALLOWED_VALUES_TYPES: list[tuple[str, list[list[Any]]]] = [
+    ("INT", [[1, 2], [3], [2, 3], [3]]),
+    ("FLOAT", [["1.5", "2.5"], ["3.5"], ["2.5", "3.5"], ["3.5"]]),
+    ("STRING", [["a", "b"], ["c"], ["b", "c"], ["c"]]),
+    ("PATH", [["/a", "/b"], ["/c"], ["/b", "/c"], ["/c"]]),
+]
+
+
+class TestPreprocessAllowedValuesManyDefinitions_v2023_09:
+    """The running intersection of allowedValues stays empty once it is empty, however many
+    definitions follow it."""
+
+    @pytest.mark.parametrize(
+        "param_type, value_lists, value, shown",
+        [
+            pytest.param("INT", _ALLOWED_VALUES_TYPES[0][1], "3", "3", id="INT"),
+            pytest.param("FLOAT", _ALLOWED_VALUES_TYPES[1][1], "3.5", "3.5", id="FLOAT"),
+            pytest.param("STRING", _ALLOWED_VALUES_TYPES[2][1], "c", "'c'", id="STRING"),
+            pytest.param("PATH", _ALLOWED_VALUES_TYPES[3][1], "/c", "'/c'", id="PATH"),
+        ],
+    )
+    @pytest.mark.parametrize("count", [3, 4])
+    def test_preprocess_refuses_value(
+        self, param_type: str, value_lists: list[list[Any]], value: str, shown: str, count: int
+    ) -> None:
+        # GIVEN: a value the later definitions allow, but the first definition does not.
+        envs = [
+            decode_environment_template(
+                template={
+                    "specificationVersion": "environment-2023-09",
+                    "parameterDefinitions": [
+                        {"name": "Foo", "type": param_type, "allowedValues": values}
+                    ],
+                    "environment": {"name": f"Env{i}", **BASIC_ENVIRONMENT_TEMPLATE_ACTION_2023_09},
+                },
+            )
+            for i, values in enumerate(value_lists[: count - 1])
+        ]
+        job_template = decode_job_template(
+            template={
+                "specificationVersion": "jobtemplate-2023-09",
+                "name": "Job",
+                "parameterDefinitions": [
+                    {"name": "Foo", "type": param_type, "allowedValues": value_lists[count - 1]}
+                ],
+                "steps": [BASIC_JOB_TEMPLATE_STEP_2023_09],
+            },
+        )
+
+        # WHEN
+        with pytest.raises(DecodeValidationError) as excinfo:
+            preprocess_job_parameters(
+                job_template=job_template,
+                environment_templates=envs,
+                job_parameter_values={"Foo": value},
+                job_template_dir="/tmp",
+                current_working_dir="/tmp",
+            )
+
+        # THEN
+        assert str(excinfo.value) == (
+            f"Parameter 'Foo': merged {param_type} allowedValues have no common values\n"
+            f"Parameter 'Foo': value {shown} is not in allowed values"
+        )

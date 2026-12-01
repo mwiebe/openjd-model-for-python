@@ -1,6 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 import pytest
+from pathlib import Path
 from typing import Any, Optional
 
 from openjd.model._merge_job_parameter import (
@@ -16,7 +17,14 @@ from openjd.model.v2023_09 import (
     JobFloatParameterDefinition,
     JobTemplate,
 )
-from openjd.model import CompatibilityError, JobParameterDefinition, parse_model
+from openjd.model import (
+    CompatibilityError,
+    JobParameterDefinition,
+    decode_environment_template,
+    decode_job_template,
+    parse_model,
+    preprocess_job_parameters,
+)
 
 
 class TestMergeForOne_v2023_09:
@@ -685,3 +693,216 @@ class TestMergeTemplates_v2023_09:
 
         # THEN
         assert str(excinfo.value) == expected
+
+
+_EMPTY_ALLOWED_VALUES_INTERSECTION = "The intersection of all allowedValues is empty. There are no values that can satisfy all constraints."
+
+# For each parameter type with allowedValues: (definition model, type name, value lists).
+# The value lists are ordered so that the first two have no values in common, and every
+# later list overlaps one of them.
+_ALLOWED_VALUES_TYPES: list[tuple[Any, str, list[list[Any]]]] = [
+    (JobIntParameterDefinition, "INT", [[1, 2], [3], [2, 3], [3]]),
+    (JobFloatParameterDefinition, "FLOAT", [["1.5", "2.5"], ["3.5"], ["2.5", "3.5"], ["3.5"]]),
+    (JobStringParameterDefinition, "STRING", [["a", "b"], ["c"], ["b", "c"], ["c"]]),
+    (JobPathParameterDefinition, "PATH", [["/a", "/b"], ["/c"], ["/b", "/c"], ["/c"]]),
+]
+
+
+def _sourced_allowed_values(
+    model: Any, param_type: str, value_lists: list[Optional[list[Any]]]
+) -> list[SourcedParamDefinition]:
+    sourced = list[SourcedParamDefinition]()
+    for i, values in enumerate(value_lists):
+        obj: dict[str, Any] = {"name": "foo", "type": param_type}
+        if values is not None:
+            obj["allowedValues"] = values
+        source = "JobTemplate" if i == len(value_lists) - 1 else f"Env{i}"
+        sourced.append(
+            SourcedParamDefinition(source=source, definition=parse_model(model=model, obj=obj))
+        )
+    return sourced
+
+
+class TestMergeAllowedValuesManyDefinitions_v2023_09:
+    """The running intersection of allowedValues stays empty once it is empty, however many
+    definitions follow it."""
+
+    @pytest.mark.parametrize(
+        "model, param_type, value_lists",
+        [pytest.param(*t, id=t[1]) for t in _ALLOWED_VALUES_TYPES],
+    )
+    @pytest.mark.parametrize("count", [3, 4])
+    def test_empty_intersection_is_not_forgotten(
+        self, model: Any, param_type: str, value_lists: list[list[Any]], count: int
+    ) -> None:
+        # GIVEN
+        given = _sourced_allowed_values(model, param_type, list(value_lists[:count]))
+
+        # WHEN
+        with pytest.raises(CompatibilityError) as excinfo:
+            merge_job_parameter_definitions_for_one(given)
+
+        # THEN
+        assert str(excinfo.value) == _EMPTY_ALLOWED_VALUES_INTERSECTION
+
+    @pytest.mark.parametrize(
+        "model, param_type, value_lists",
+        [pytest.param(*t, id=t[1]) for t in _ALLOWED_VALUES_TYPES],
+    )
+    def test_empty_intersection_then_unconstrained(
+        self, model: Any, param_type: str, value_lists: list[list[Any]]
+    ) -> None:
+        # GIVEN: a definition with no allowedValues after the intersection is empty.
+        given = _sourced_allowed_values(model, param_type, [value_lists[0], value_lists[1], None])
+
+        # WHEN
+        with pytest.raises(CompatibilityError) as excinfo:
+            merge_job_parameter_definitions_for_one(given)
+
+        # THEN
+        assert str(excinfo.value) == _EMPTY_ALLOWED_VALUES_INTERSECTION
+
+    @pytest.mark.parametrize(
+        "model, param_type, value_lists, expected",
+        [
+            pytest.param(
+                JobIntParameterDefinition,
+                "INT",
+                [[10, 20, 30, 40], [20, 30, 40], None, [30, 40, 50]],
+                [30, 40],
+                id="INT",
+            ),
+            pytest.param(
+                JobFloatParameterDefinition,
+                "FLOAT",
+                [["1.5", "2.5", "3.5"], None, ["2.5", "3.5"], ["3.5", "4.5"]],
+                ["3.5"],
+                id="FLOAT",
+            ),
+            pytest.param(
+                JobStringParameterDefinition,
+                "STRING",
+                [["a", "b", "c", "d"], ["b", "c", "d"], ["c", "d", "e"], None],
+                ["c", "d"],
+                id="STRING",
+            ),
+            pytest.param(
+                JobPathParameterDefinition,
+                "PATH",
+                [None, ["/a", "/b", "/c"], ["/b", "/c"], ["/c", "/d"]],
+                ["/c"],
+                id="PATH",
+            ),
+        ],
+    )
+    def test_nonempty_intersection(
+        self,
+        model: Any,
+        param_type: str,
+        value_lists: list[Optional[list[Any]]],
+        expected: list[Any],
+    ) -> None:
+        # GIVEN
+        given = _sourced_allowed_values(model, param_type, value_lists)
+
+        # WHEN
+        result = merge_job_parameter_definitions_for_one(given)
+
+        # THEN
+        assert result == parse_model(
+            model=model, obj={"name": "foo", "type": param_type, "allowedValues": expected}
+        )
+
+    @pytest.mark.parametrize(
+        "param_type, value_lists",
+        [pytest.param(t[1], t[2], id=t[1]) for t in _ALLOWED_VALUES_TYPES],
+    )
+    @pytest.mark.parametrize("count", [3, 4])
+    def test_templates_empty_intersection(
+        self, param_type: str, value_lists: list[list[Any]], count: int
+    ) -> None:
+        # GIVEN: environment templates followed by the job template, as a job submission merges them.
+        envs = [
+            parse_model(
+                model=EnvironmentTemplate,
+                obj={
+                    "specificationVersion": "environment-2023-09",
+                    "parameterDefinitions": [
+                        {"name": "Foo", "type": param_type, "allowedValues": values}
+                    ],
+                    "environment": {"name": f"Env{i}", **BASIC_ENVIRONMENT_TEMPLATE_ACTION_2023_09},
+                },
+            )
+            for i, values in enumerate(value_lists[: count - 1])
+        ]
+        job_template = parse_model(
+            model=JobTemplate,
+            obj={
+                "specificationVersion": "jobtemplate-2023-09",
+                "name": "Job",
+                "parameterDefinitions": [
+                    {"name": "Foo", "type": param_type, "allowedValues": value_lists[count - 1]}
+                ],
+                "steps": [BASIC_JOB_TEMPLATE_STEP_2023_09],
+            },
+        )
+
+        # WHEN
+        with pytest.raises(CompatibilityError) as excinfo:
+            merge_job_parameter_definitions(job_template=job_template, environment_templates=envs)
+
+        # THEN
+        assert (
+            str(excinfo.value)
+            == "The definitions for job parameter 'Foo' are in conflict:\n\t"
+            + _EMPTY_ALLOWED_VALUES_INTERSECTION
+        )
+
+    @pytest.mark.parametrize(
+        "param_type, value_lists, value",
+        [pytest.param(t[1], t[2], t[2][1][0], id=t[1]) for t in _ALLOWED_VALUES_TYPES],
+    )
+    @pytest.mark.parametrize("count", [3, 4])
+    def test_preprocess_refuses_value(
+        self, param_type: str, value_lists: list[list[Any]], value: Any, count: int
+    ) -> None:
+        # GIVEN: a value the later definitions allow, but the first definition does not.
+        envs = [
+            decode_environment_template(
+                template={
+                    "specificationVersion": "environment-2023-09",
+                    "parameterDefinitions": [
+                        {"name": "Foo", "type": param_type, "allowedValues": values}
+                    ],
+                    "environment": {"name": f"Env{i}", **BASIC_ENVIRONMENT_TEMPLATE_ACTION_2023_09},
+                },
+            )
+            for i, values in enumerate(value_lists[: count - 1])
+        ]
+        job_template = decode_job_template(
+            template={
+                "specificationVersion": "jobtemplate-2023-09",
+                "name": "Job",
+                "parameterDefinitions": [
+                    {"name": "Foo", "type": param_type, "allowedValues": value_lists[count - 1]}
+                ],
+                "steps": [BASIC_JOB_TEMPLATE_STEP_2023_09],
+            },
+        )
+
+        # WHEN
+        with pytest.raises(ValueError) as excinfo:
+            preprocess_job_parameters(
+                job_template=job_template,
+                environment_templates=envs,
+                job_parameter_values={"Foo": str(value)},
+                job_template_dir=Path("/tmp"),
+                current_working_dir=Path("/tmp"),
+            )
+
+        # THEN
+        assert (
+            str(excinfo.value)
+            == "The definitions for job parameter 'Foo' are in conflict:\n\t"
+            + _EMPTY_ALLOWED_VALUES_INTERSECTION
+        )
