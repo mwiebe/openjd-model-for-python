@@ -170,8 +170,18 @@ them while it deserializes (`DecodeValidationError` in both):
   `data`, and the others Template Schemas §7.3 types as a format
   string) fails with ``'jobtemplate-2023-09' failed checks: invalid
   type: integer `123`, expected a string``; v0 says `String required`.
-  The numeric fields (`timeout`, `notifyPeriodInSeconds`, amount `min`
-  and `max`) still take a number.
+  Fields whose schema is a number or a numeric format string
+  (`timeout`, `notifyPeriodInSeconds`, amount `min` and `max`, INT,
+  FLOAT and CHUNK[INT] range elements, and `chunks` counts) take a
+  number.
+* `decode_job_template_str` and `decode_environment_template_str` read
+  YAML with the YAML 1.2 Core schema, where v0 (PyYAML) reads YAML 1.1.
+  So an unquoted `1e3`, `0o17` or `08` in a format-string field is a
+  number here and is refused (``invalid type: floating point `1000.0`,
+  expected a string``), where v0 reads it as a string; and `yes`, `on`
+  or a timestamp is a string here, where v0 reads a boolean or a date and
+  refuses it. Quote such a value. openjd-rs `specs/model/parsing.md`
+  (Pass 3) gives the rule.
 * An empty `description` fails with ``'jobtemplate-2023-09' failed
   checks: Validation error: Description should have at least 1
   character``; v0 says `String should have at least 1 character`.

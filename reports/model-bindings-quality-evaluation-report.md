@@ -360,6 +360,11 @@ divergence flagged in §8.
   interpolation without EXPR is a `ModelValidationError` (v0: a
   `DecodeValidationError` parse error). Accept/reject agrees; the spec
   documents the messages.
+* **YAML 1.2 against YAML 1.1** — `decode_*_str` reads YAML 1.2 Core,
+  so an unquoted `1e3`, `0o17` or `08` in a format-string field is a
+  number and is refused, where v0 (PyYAML, YAML 1.1) accepts it as a
+  string; `yes`, `on` and timestamps go the other way. The spec
+  documents it.
 * **An environment `variables` value of type `noreturn`** — such as
   `{{ bool(path("/tmp")) }}` fails v1 decode with `Cannot coerce noreturn
   to string`; v0 decodes it. The spec documents it.

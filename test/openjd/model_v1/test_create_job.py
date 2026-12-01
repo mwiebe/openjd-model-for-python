@@ -2826,6 +2826,41 @@ class TestSubmittedPathNormalization:
         assert posixpath.normpath(out0["P"].value) == expected
 
     @pytest.mark.parametrize(
+        "value,expected_v0",
+        [
+            pytest.param("x/./y", "x/y", id="dot segment"),
+            pytest.param("sub/..", "sub/..", id="dot dot"),
+        ],
+    )
+    def test_a_dot_working_directory_returns_the_value_as_submitted(
+        self, value: str, expected_v0: str
+    ) -> None:
+        """A ``current_working_dir`` of ``.`` skips the join, so the value is not
+        normalized; v0 drops ``.`` segments."""
+        import openjd.model as v0
+
+        template = {
+            "specificationVersion": "jobtemplate-2023-09",
+            "name": "T",
+            "parameterDefinitions": [{"name": "P", "type": "PATH"}],
+            "steps": [{"name": "S", "script": {"actions": {"onRun": {"command": "echo"}}}}],
+        }
+        out = preprocess_job_parameters(
+            job_template=decode_job_template(template=template),
+            job_parameter_values={"P": value},
+            job_template_dir=Path("/a/job1"),
+            current_working_dir=Path("."),
+        )
+        assert out["P"].value == value
+        out0 = v0.preprocess_job_parameters(
+            job_template=v0.decode_job_template(template=template),
+            job_parameter_values={"P": value},
+            job_template_dir=Path("/a/job1"),
+            current_working_dir=Path("."),
+        )
+        assert out0["P"].value == expected_v0
+
+    @pytest.mark.parametrize(
         "definition,value,error",
         [
             pytest.param({"maxLength": 3}, "ééé", None, id="3 characters at maxLength 3"),

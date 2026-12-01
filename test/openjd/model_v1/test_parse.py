@@ -2011,3 +2011,40 @@ def test_a_noreturn_arg_or_embedded_file_decodes() -> None:
         decode_job_template(template=template, supported_extensions=["EXPR"]), JobTemplate
     )
     v0.decode_job_template(template=template, supported_extensions=["EXPR"])
+
+
+@pytest.mark.parametrize(
+    "yaml_value,found",
+    [
+        pytest.param("1e3", "floating point `1000.0`", id="exponent"),
+        pytest.param("0o17", "integer `15`", id="octal"),
+    ],
+)
+def test_a_yaml_1_2_number_in_a_format_string_field_is_refused(yaml_value: str, found: str) -> None:
+    """The string decoder reads YAML 1.2 Core, where these spellings are
+    numbers; v0 reads YAML 1.1, where they are strings."""
+    import openjd.model as v0
+    from openjd.model import document_string_to_object, DocumentType as V0DocumentType
+
+    document = (
+        "specificationVersion: jobtemplate-2023-09\n"
+        "name: T\n"
+        "steps:\n"
+        "- name: S\n"
+        "  script:\n"
+        "    actions:\n"
+        "      onRun:\n"
+        "        command: echo\n"
+        f"        args: [{yaml_value}]\n"
+    )
+    with pytest.raises(DecodeValidationError) as exc_info:
+        decode_job_template_str(document)
+    assert str(exc_info.value) == (
+        f"'jobtemplate-2023-09' failed checks: invalid type: {found}, expected a string"
+    )
+    template = v0.decode_job_template(
+        template=document_string_to_object(document=document, document_type=V0DocumentType.YAML)
+    )
+    script = template.steps[0].script
+    assert script is not None
+    assert script.actions.onRun.args == [yaml_value]
