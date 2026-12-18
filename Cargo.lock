@@ -673,8 +673,9 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openjd-expr"
-version = "0.18.1"
-source = "git+https://github.com/OpenJobDescription/openjd-rs?rev=a6fdf0f66d9e9ec9057f39d11c9edf3281b911a1#a6fdf0f66d9e9ec9057f39d11c9edf3281b911a1"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef192ae9d0ab7df6f44564c2269a7dd722b7a7a2a43dbe8e55b79b0df81290d7"
 dependencies = [
  "regex",
  "regex-automata",
@@ -692,8 +693,9 @@ dependencies = [
 
 [[package]]
 name = "openjd-model"
-version = "0.18.0"
-source = "git+https://github.com/OpenJobDescription/openjd-rs?rev=a6fdf0f66d9e9ec9057f39d11c9edf3281b911a1#a6fdf0f66d9e9ec9057f39d11c9edf3281b911a1"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9aafce16e3336800ba8a8755483119512613679b16f2754efa92bf8712ad913"
 dependencies = [
  "indexmap",
  "openjd-expr",
@@ -724,8 +726,9 @@ dependencies = [
 
 [[package]]
 name = "openjd-sessions"
-version = "0.12.1"
-source = "git+https://github.com/OpenJobDescription/openjd-rs?rev=a6fdf0f66d9e9ec9057f39d11c9edf3281b911a1#a6fdf0f66d9e9ec9057f39d11c9edf3281b911a1"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "70d6ada61a6a2cff1d24b195ac136b13c5456238e1f39f3c9b6f07b05af0944e"
 dependencies = [
  "bitflags",
  "futures-util",

@@ -362,6 +362,15 @@ divergence flagged in §8.
   `test/openjd/model_v0/test_env_params_unsupported.py`. This is a deliberate
   divergence, since v0 is the reference that v1 replaces, so there is no
   `test_known_gaps.py` entry for it.
+* **Attached Environment Templates in `create_job`** — for every template,
+  ENV_PARAMS or not, v1 `create_job` attaches its `environment_templates`
+  (openjd-model 0.19.0, openjd-rs#680): `Job.job_environments` starts with
+  the attached Environments and `Job.job_environment_documents` names them.
+  v0 reads them only for their Job Parameter definitions.
+* **`merge_job_parameter_definitions` `source`** — v1 names an Environment
+  Template's definition `EnvironmentTemplate[i]`, or its label, since
+  openjd-model 0.19.0; before it was `EnvironmentTemplate '<name>'`. v0
+  gives `EnvironmentTemplate for <name>`.
 
 ## 6. Build and Test Results
 

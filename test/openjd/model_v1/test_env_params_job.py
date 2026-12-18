@@ -28,6 +28,7 @@ from openjd.model._v1 import (
     merge_job_parameter_definitions,
     preprocess_job_parameters,
 )
+from openjd._openjd_rs import deserialize_step
 from openjd.model._v1.errors import DecodeValidationError, ModelValidationError
 from openjd.model._v1.job import (
     Document,
@@ -306,6 +307,79 @@ class TestCreateJob:
             "  Param.CondaChannel * 2\n"
             "  ~~~~~~~~~~~~~~~~~~~^~~"
         )
+
+
+class TestStatuses:
+    def test_a_later_group_member_is_superseded_and_a_step_environment_has_step_scope(
+        self,
+    ) -> None:
+        template = {
+            "specificationVersion": "jobtemplate-2023-09",
+            "extensions": _EXTS,
+            "name": "J",
+            "jobEnvironments": [
+                {"name": "G1", "exclusiveGroup": "g", "variables": {"A": "1"}},
+                {"name": "G2", "exclusiveGroup": "g", "variables": {"A": "2"}},
+            ],
+            "steps": [
+                {
+                    "name": "S",
+                    "stepEnvironments": [{"name": "SE", "variables": {"B": "1"}}],
+                    "script": _ON_RUN,
+                }
+            ],
+        }
+        job = create_job(job_template=_job_template(template), job_parameter_values={})
+        step = job.steps[0]
+        statuses = step.environment_statuses
+        assert statuses is not None
+        g1, g2, se = statuses.environments
+        assert [repr(r) for r in statuses.environments] == [
+            'StepEnvironmentStatus(document=Document.job_template(), environment="G1", '
+            'scope=EnvironmentScope.JOB, status=EnvironmentStatus.ENTERED, exclusive_group="g", '
+            "superseded_by=None)",
+            'StepEnvironmentStatus(document=Document.job_template(), environment="G2", '
+            "scope=EnvironmentScope.JOB, status=EnvironmentStatus.SUPERSEDED, "
+            'exclusive_group="g", superseded_by=SupersedingEnvironment('
+            'document=Document.job_template(), environment="G1", scope=EnvironmentScope.JOB))',
+            'StepEnvironmentStatus(document=Document.job_template(), environment="SE", '
+            "scope=EnvironmentScope.STEP, status=EnvironmentStatus.ENTERED, "
+            "exclusive_group=None, superseded_by=None)",
+        ]
+        assert g2.superseded_by is not None
+        assert (g2.superseded_by.document, g2.superseded_by.environment) == (_JT, "G1")
+        assert g2.superseded_by.scope == EnvironmentScope.JOB
+        assert (g1.exclusive_group, se.exclusive_group) == ("g", None)
+        assert repr(statuses) == (
+            "StepEnvironmentStatuses(environments=3, optional_entries_not_found=0)"
+        )
+        # A Step Environment's row does not make it a Job Environment.
+        assert job.entered_job_environments(step) == [
+            EnvironmentRef(document=_JT, environment="G1")
+        ]
+        assert step.enters_job_environment("SE") is False
+
+    def test_a_status_a_later_version_wrote_is_unrecognized_and_not_entered(self) -> None:
+        step = deserialize_step(
+            {
+                "name": "S",
+                "script": _ON_RUN,
+                "environmentStatuses": {
+                    "environments": [
+                        {
+                            "document": {"kind": "JobTemplate"},
+                            "environment": "X",
+                            "scope": "JOB",
+                            "status": "A_LATER_STATUS",
+                        }
+                    ]
+                },
+            }
+        )
+        assert step.environment_statuses is not None
+        [row] = step.environment_statuses.environments
+        assert row.status == EnvironmentStatus.UNRECOGNIZED
+        assert step.enters_job_environment("X") is False
 
 
 class TestParameters:

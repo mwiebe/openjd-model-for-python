@@ -955,8 +955,10 @@ pub(crate) fn py_check_environment_templates(
 /// before any Job Parameter value is: for each Step of the Job Template,
 /// index for index, every Environment it may consider, with its status
 /// where that is certain and ``EnvironmentStatus.NOT_KNOWN`` where it is
-/// decided only when the Job is created. It raises nothing, not even for a
-/// label: call ``check_environment_templates`` for the errors.
+/// decided only when the Job is created. It raises nothing for the
+/// submission's content, not even for a label (an item of the wrong type
+/// still raises ``TypeError``): call ``check_environment_templates`` for the
+/// errors.
 #[cfg_attr(
     feature = "stub-gen",
     gen_stub_pyfunction(module = "openjd._openjd_rs")

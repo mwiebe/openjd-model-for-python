@@ -2622,7 +2622,9 @@ class Session:
         r"""
         ENV_PARAMS: the parameter values the entered Environment
         ``identifier`` was entered with, or ``None`` when it is not entered
-        or was entered without values.
+        or was entered without values. Like ``environments_entered``, it is
+        refreshed when an action ends, so it is ``None`` while the
+        Environment's ``onEnter`` runs.
         """
 
     def extend_path_mapping_rules(self, additional: typing.Sequence[PathMappingRule]) -> None:
@@ -2666,7 +2668,7 @@ class Session:
         Raises `SessionError` if the session isn't `READY`, if
         `identifier` is already entered, if a second environment with a
         wrap hook is entered, or if `parameters` is for a different
-        Environment or its values cannot be bound. A failure after that,
+        Environment (only the name is checked). A failure after that,
         such as an environment variable that doesn't resolve, fails the
         action; the environment still counts as entered and must be exited.
 
@@ -4995,8 +4997,10 @@ def known_environment_statuses(
     before any Job Parameter value is: for each Step of the Job Template,
     index for index, every Environment it may consider, with its status
     where that is certain and ``EnvironmentStatus.NOT_KNOWN`` where it is
-    decided only when the Job is created. It raises nothing, not even for a
-    label: call ``check_environment_templates`` for the errors.
+    decided only when the Job is created. It raises nothing for the
+    submission's content, not even for a label (an item of the wrong type
+    still raises ``TypeError``): call ``check_environment_templates`` for the
+    errors.
     """
 
 def merge_job_parameter_definitions(

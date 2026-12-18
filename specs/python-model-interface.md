@@ -330,7 +330,7 @@ to the submission, in the order its Sessions enter them, before the Job
 Template's `jobEnvironments` (Template Schemas §3.2.1). The argument takes the same
 items in `create_job`, `preprocess_job_parameters`,
 `merge_job_parameter_definitions`, `check_environment_templates` and
-`known_environment_statuses` (openjd-model 0.19.0, openjd-rs#681): an `EnvironmentTemplate`, or an
+`known_environment_statuses` (openjd-model 0.19.0, openjd-rs#680): an `EnvironmentTemplate`, or an
 `(EnvironmentTemplate, label)` tuple. A `label` (`str` or `None`), typically
 the file the template was read from, names the document in messages and in
 `Document`, in place of `EnvironmentTemplate[i]`, so an error path reads
@@ -443,7 +443,10 @@ following keys:
   (``"INT"``, ``"PATH"``, ``"STRING"``, …).
 * ``source`` (``str``) — the document the definition came from:
   ``"JobTemplate"``, or the attachment's label, else
-  ``"EnvironmentTemplate[i]"``.
+  ``"EnvironmentTemplate[i]"``. Before openjd-model 0.19.0
+  (openjd-rs#680) an Environment Template's was
+  ``"EnvironmentTemplate '<environment name>'"``, and a conflict message
+  named it the same way.
 * ``default`` (present only if the source template provided a
   default) — the default value, in its native Python type
   (``int`` / ``float`` / ``str`` / ``list`` / …) per the
@@ -514,8 +517,9 @@ What `check_environment_templates` knows of each Step's Environments: for
 each Step of the Job Template, index for index, a `StepEnvironmentStatuses`
 listing every Environment the Step may consider, with its status where that
 is certain and `EnvironmentStatus.NOT_KNOWN` where it depends on a value
-known only at job creation. It takes the same arguments and raises nothing,
-not even for a label; call `check_environment_templates` for the errors. v0
+known only at job creation. It takes the same arguments and raises nothing
+for the submission's content, not even for a label (an item of the wrong type
+still raises `TypeError`); call `check_environment_templates` for the errors. v0
 has no counterpart.
 
 #### `evaluate_let_bindings`
@@ -2170,7 +2174,7 @@ original.
 | ``TaskParameterType`` | variant name (``INT``, ``CHUNK_INT``, …) |
 | ``ModelExtension`` | variant name (``EXPR``, ``TASK_CHUNKING``, …) |
 | ``ModelProfile`` | constructor arguments (``revision``, ``extensions``) |
-| ``CallerLimits`` | constructor arguments (ten optional fields) |
+| ``CallerLimits`` | constructor arguments (eleven optional fields) |
 | ``ValidationContext`` | constructor arguments (``profile``, ``caller_limits``) |
 | ``JobParameterValue`` | constructor arguments (``type``, ``value``) |
 | ``TaskParameterValue`` | constructor arguments (``type``, ``value``) |
@@ -2184,6 +2188,10 @@ original.
 | ``TemplateSpecificationVersion`` | variant name (``JOBTEMPLATE_v2023_09``, ``ENVIRONMENT_v2023_09``) |
 | ``Job*ParameterDefinition`` (all twelve) | template form, as JSON text, through ``_reconstruct_job_parameter_definition`` |
 | ``EnvironmentParameterDefinition`` | template form, as JSON text, through ``_reconstruct_environment_parameter_definition`` |
+| ``Document`` | static constructor (``job_template()``, ``environment_template(index, label)``) |
+| ``EnvironmentRef`` | constructor arguments (``document``, ``environment``) |
+| ``EnvironmentParameterValues`` | JSON text, through ``from_json_str`` |
+| ``EnvironmentStatus``, ``EnvironmentScope``, ``HostRequirementKind`` | variant name |
 | ``DecodeValidationError``, ``ModelValidationError``, ``UnsupportedSchema`` | standard exception pickle, under their canonical ``openjd.model._v1`` module path |
 
 ``SpecificationRevision`` and ``TemplateSpecificationVersion`` are Rust
@@ -2193,7 +2201,10 @@ exactly one class in each case). Pickled instances round-trip through
 the variant name via the module-level ``_reconstruct_enum`` helper.
 
 The decoded model containers (``JobTemplate``, ``EnvironmentTemplate``,
-``Job``, ``Step``, etc.) and the live ``StepParameterSpaceIterator`` /
+``Job``, ``Step``, etc.), the ENV_PARAMS job-side records
+(``StepEnvironmentStatuses``, ``StepEnvironmentStatus``,
+``SupersedingEnvironment``, ``OptionalEntryNotFound``,
+``DiscardedHostRequirement``), and the live ``StepParameterSpaceIterator`` /
 ``StepDependencyGraph`` types are **not pickleable**, and there are no
 plans to add pickle support to them. The intended round-trip path for a
 decoded template is to keep the source document around (or its parsed

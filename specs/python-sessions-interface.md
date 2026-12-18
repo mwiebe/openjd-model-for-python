@@ -297,9 +297,12 @@ the Environment, `step.environment_parameters_for(name, document=...)`
 `Env.Param.<name>`, a PATH or LIST[PATH] value path-mapped, and
 `Env.RawParam.<name>`, unmapped, for the Environment's variables, actions
 and embedded files, and keeps them until the Environment is exited, so
-`onExit` sees them too; `environment_parameters(identifier)` returns them.
-Values for a different Environment, or values that cannot be bound, raise
-`SessionError` before anything runs, and the Environment is not entered:
+`onExit` sees them too. `environment_parameters(identifier)` returns them
+once the `onEnter` action has ended, as `environments_entered` lists the
+Environment only then; while `onEnter` runs it returns `None`. Values for a
+different Environment name raise `SessionError` before anything runs, and
+the Environment is not entered. The session checks only the name: it does
+not check `document`, or that the Environment declares the parameters:
 `Environment 'Other': invalid Environment parameter values: the values are
 for Environment 'Lic'.` Without `parameters`, the session binds no `Env.Param.*`, so
 an action that reads one fails with `Undefined variable: 'Env.Param.<name>'`. The pure-Python `openjd.sessions.Session`
