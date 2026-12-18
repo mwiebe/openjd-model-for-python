@@ -65,8 +65,8 @@ fn extract_input_values(py_dict: &Bound<'_, PyDict>) -> PyResult<JobParameterInp
 /// ``environment_templates`` are the Environment Templates the scheduler
 /// attaches to the submission, in the order its Sessions enter them, before
 /// the Job Template's ``jobEnvironments``. Each item is an
-/// ``EnvironmentTemplate``, or an ``(EnvironmentTemplate, label)`` tuple
-/// whose ``label`` names the document in messages in place of
+/// ``EnvironmentTemplate`` or an ``AttachedEnvironmentTemplate``, whose
+/// ``label`` names the document in messages in place of
 /// ``EnvironmentTemplate[i]``; a label that cannot name its document
 /// unambiguously raises ``DecodeValidationError``.
 #[cfg_attr(
@@ -139,8 +139,8 @@ pub(crate) fn py_create_job(
 /// ``environment_templates`` are the Environment Templates the scheduler
 /// attaches to the submission, in the order its Sessions enter them, before
 /// the Job Template's ``jobEnvironments``. Each item is an
-/// ``EnvironmentTemplate``, or an ``(EnvironmentTemplate, label)`` tuple
-/// whose ``label`` names the document in messages in place of
+/// ``EnvironmentTemplate`` or an ``AttachedEnvironmentTemplate``, whose
+/// ``label`` names the document in messages in place of
 /// ``EnvironmentTemplate[i]``; a label that cannot name its document
 /// unambiguously raises ``DecodeValidationError``.
 #[cfg_attr(
@@ -205,8 +205,8 @@ pub(crate) fn py_preprocess_job_parameters(
 /// ``environment_templates`` are the Environment Templates the scheduler
 /// attaches to the submission, in the order its Sessions enter them, before
 /// the Job Template's ``jobEnvironments``. Each item is an
-/// ``EnvironmentTemplate``, or an ``(EnvironmentTemplate, label)`` tuple
-/// whose ``label`` names the document in messages in place of
+/// ``EnvironmentTemplate`` or an ``AttachedEnvironmentTemplate``, whose
+/// ``label`` names the document in messages in place of
 /// ``EnvironmentTemplate[i]``; a label that cannot name its document
 /// unambiguously raises ``DecodeValidationError``.
 #[cfg_attr(

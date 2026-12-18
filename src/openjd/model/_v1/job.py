@@ -56,6 +56,7 @@ from openjd._openjd_rs import (
     OptionalEntryNotFound,
     StepEnvironmentStatus,
     StepEnvironmentStatuses,
+    SubmissionWarning,
     SupersedingEnvironment,
 )
 
@@ -95,6 +96,7 @@ __all__ = (
     "StepParameterSpaceIterator",
     "StepScript",
     "StringTaskParameter",
+    "SubmissionWarning",
     "SupersedingEnvironment",
     "TaskChunksDefinition",
 )

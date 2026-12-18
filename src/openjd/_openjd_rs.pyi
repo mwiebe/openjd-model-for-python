@@ -13,6 +13,7 @@ __all__ = [
     "ActionState",
     "ActionStatus",
     "AmountRequirement",
+    "AttachedEnvironmentTemplate",
     "AttributeRequirement",
     "BoolUserInterface",
     "CallerLimits",
@@ -110,6 +111,7 @@ __all__ = [
     "StringTaskParameter",
     "StringTaskParameterDefinition",
     "StringUserInterface",
+    "SubmissionWarning",
     "SupersedingEnvironment",
     "SymbolTable",
     "TaskChunksDefinition",
@@ -286,6 +288,37 @@ class AmountRequirement:
     def min(self) -> typing.Optional[builtins.float]: ...
     @property
     def max(self) -> typing.Optional[builtins.float]: ...
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
+class AttachedEnvironmentTemplate:
+    r"""
+    One Environment Template attached to a submission, with an optional
+    ``label`` naming the document in messages in place of
+    ``EnvironmentTemplate[i]`` (typically the file the template was read
+    from). Mirrors ``openjd_model::AttachedEnvironmentTemplate``. Wherever an
+    attachment is taken, a bare ``EnvironmentTemplate`` is the same as
+    ``AttachedEnvironmentTemplate(template)``.
+    """
+
+    MAX_LABEL_LEN: builtins.int = 1024
+    r"""
+    The longest label, in bytes, that job creation accepts.
+    """
+    @property
+    def template(self) -> EnvironmentTemplate: ...
+    @property
+    def label(self) -> typing.Optional[builtins.str]: ...
+    def __new__(
+        cls, template: EnvironmentTemplate, *, label: typing.Optional[builtins.str] = None
+    ) -> AttachedEnvironmentTemplate: ...
+    @staticmethod
+    def is_valid_label(label: builtins.str) -> builtins.bool:
+        r"""
+        Whether job creation accepts ``label`` on its own: every label rule
+        except the two that compare it with the other attachments.
+        """
+
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -512,16 +545,12 @@ class DiscardedHostRequirement:
 @typing.final
 class Document:
     r"""
-    The document of a Job Environment: the Job Template, or the
-    Environment Template attached at ``index`` (with an optional ``label``
-    that names it in messages).
+    The document of a submission that declares something: the Job Template,
+    or the Environment Template attached at ``index``, with the ``label``
+    the caller gave it. Mirrors the two variants of ``openjd_model::job::Document``:
+    ``Document.job_template()`` and ``Document.environment_template(index, label)``
+    build them, and ``index`` and ``label`` are ``None`` for the Job Template.
     """
-
-    @property
-    def is_job_template(self) -> builtins.bool:
-        r"""
-        Whether this is the Job Template.
-        """
 
     @property
     def index(self) -> typing.Optional[builtins.int]:
@@ -3314,6 +3343,32 @@ class StringUserInterface:
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
+class SubmissionWarning:
+    r"""
+    A condition of a submission that does not reject it but that its author
+    should hear about, which ``check_environment_templates`` reports.
+    Mirrors ``openjd_model::SubmissionWarning``; ``str()`` is
+    ``"<path>: <message>"``, as an error is written.
+    """
+
+    @property
+    def path(self) -> builtins.str:
+        r"""
+        Where the condition is, written as an error path is
+        (``steps[1] -> dependencies[0] -> environment``).
+        """
+
+    @property
+    def message(self) -> builtins.str:
+        r"""
+        What the condition is.
+        """
+
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+    def __str__(self) -> builtins.str: ...
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
 class SupersedingEnvironment:
     r"""
     The Environment that superseded another for a Step
@@ -4691,22 +4746,20 @@ def check_environment_templates(
     *,
     job_template: JobTemplate,
     environment_templates: typing.Optional[
-        typing.Sequence[
-            EnvironmentTemplate | tuple[EnvironmentTemplate, typing.Optional[builtins.str]]
-        ]
+        typing.Sequence[EnvironmentTemplate | AttachedEnvironmentTemplate]
     ] = None,
     validation_context: typing.Optional[ValidationContext] = None,
-) -> builtins.list[builtins.str]:
+) -> builtins.list[SubmissionWarning]:
     r"""
     Check a Job Template against the Environment Templates a scheduler
     would attach to its submission, in attachment order, before any Job
     Parameter value is known (Template Schemas §3.2, last paragraph).
 
-    Items of ``environment_templates`` are an ``EnvironmentTemplate``, or an
-    ``(EnvironmentTemplate, label)`` tuple whose ``label`` names the document
-    in messages. ``validation_context`` defaults to the Job Template's own.
+    Items of ``environment_templates`` are an ``EnvironmentTemplate`` or an
+    ``AttachedEnvironmentTemplate``. ``validation_context`` defaults to the
+    Job Template's own.
 
-    Returns the warnings, each ``"<path>: <message>"``: an attached
+    Returns the ``SubmissionWarning``s: an attached
     Environment that no ``environment:`` entry can reach because a
     ``jobEnvironments`` or ``stepEnvironments`` entry has its name, and an
     enabled ``required: false`` entry that names no Environment. Raises
@@ -4753,9 +4806,7 @@ def create_job(
     job_template: JobTemplate,
     job_parameter_values: dict,
     environment_templates: typing.Optional[
-        typing.Sequence[
-            EnvironmentTemplate | tuple[EnvironmentTemplate, typing.Optional[builtins.str]]
-        ]
+        typing.Sequence[EnvironmentTemplate | AttachedEnvironmentTemplate]
     ] = None,
     validation_context: typing.Optional[ValidationContext] = None,
 ) -> Job:
@@ -4774,8 +4825,8 @@ def create_job(
     ``environment_templates`` are the Environment Templates the scheduler
     attaches to the submission, in the order its Sessions enter them, before
     the Job Template's ``jobEnvironments``. Each item is an
-    ``EnvironmentTemplate``, or an ``(EnvironmentTemplate, label)`` tuple
-    whose ``label`` names the document in messages in place of
+    ``EnvironmentTemplate`` or an ``AttachedEnvironmentTemplate``, whose
+    ``label`` names the document in messages in place of
     ``EnvironmentTemplate[i]``; a label that cannot name its document
     unambiguously raises ``DecodeValidationError``.
     """
@@ -4986,9 +5037,7 @@ def known_environment_statuses(
     *,
     job_template: JobTemplate,
     environment_templates: typing.Optional[
-        typing.Sequence[
-            EnvironmentTemplate | tuple[EnvironmentTemplate, typing.Optional[builtins.str]]
-        ]
+        typing.Sequence[EnvironmentTemplate | AttachedEnvironmentTemplate]
     ] = None,
     validation_context: typing.Optional[ValidationContext] = None,
 ) -> builtins.list[StepEnvironmentStatuses]:
@@ -5007,9 +5056,7 @@ def merge_job_parameter_definitions(
     *,
     job_template: JobTemplate,
     environment_templates: typing.Optional[
-        typing.Sequence[
-            EnvironmentTemplate | tuple[EnvironmentTemplate, typing.Optional[builtins.str]]
-        ]
+        typing.Sequence[EnvironmentTemplate | AttachedEnvironmentTemplate]
     ] = None,
 ) -> builtins.list[dict]:
     r"""
@@ -5019,8 +5066,8 @@ def merge_job_parameter_definitions(
     ``environment_templates`` are the Environment Templates the scheduler
     attaches to the submission, in the order its Sessions enter them, before
     the Job Template's ``jobEnvironments``. Each item is an
-    ``EnvironmentTemplate``, or an ``(EnvironmentTemplate, label)`` tuple
-    whose ``label`` names the document in messages in place of
+    ``EnvironmentTemplate`` or an ``AttachedEnvironmentTemplate``, whose
+    ``label`` names the document in messages in place of
     ``EnvironmentTemplate[i]``; a label that cannot name its document
     unambiguously raises ``DecodeValidationError``.
     """
@@ -5031,9 +5078,7 @@ def preprocess_job_parameters(
     job_template: JobTemplate,
     job_parameter_values: dict,
     environment_templates: typing.Optional[
-        typing.Sequence[
-            EnvironmentTemplate | tuple[EnvironmentTemplate, typing.Optional[builtins.str]]
-        ]
+        typing.Sequence[EnvironmentTemplate | AttachedEnvironmentTemplate]
     ] = None,
     job_template_dir: builtins.str | os.PathLike | pathlib.Path,
     current_working_dir: builtins.str | os.PathLike | pathlib.Path,
@@ -5046,8 +5091,8 @@ def preprocess_job_parameters(
     ``environment_templates`` are the Environment Templates the scheduler
     attaches to the submission, in the order its Sessions enter them, before
     the Job Template's ``jobEnvironments``. Each item is an
-    ``EnvironmentTemplate``, or an ``(EnvironmentTemplate, label)`` tuple
-    whose ``label`` names the document in messages in place of
+    ``EnvironmentTemplate`` or an ``AttachedEnvironmentTemplate``, whose
+    ``label`` names the document in messages in place of
     ``EnvironmentTemplate[i]``; a label that cannot name its document
     unambiguously raises ``DecodeValidationError``.
     """

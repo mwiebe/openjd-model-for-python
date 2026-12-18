@@ -38,7 +38,7 @@ from openjd.model._v1.job import (
     EnvironmentStatus,
     HostRequirementKind,
 )
-from openjd.model._v1.template import TemplateAttributeRequirement
+from openjd.model._v1.template import AttachedEnvironmentTemplate, TemplateAttributeRequirement
 from openjd.expr import FormatString
 
 _EXTS = ["EXPR", "ENV_PARAMS"]
@@ -118,7 +118,9 @@ class TestCreateJob:
         job = create_job(
             job_template=_job_template(),
             job_parameter_values={},
-            environment_templates=[(_env_template(), "conda.yaml")],
+            environment_templates=[
+                AttachedEnvironmentTemplate(_env_template(), label="conda.yaml")
+            ],
         )
         assert job.job_environments is not None
         assert [e.name for e in job.job_environments] == ["Conda", "Lic", "Cache"]
@@ -128,7 +130,9 @@ class TestCreateJob:
         job = create_job(
             job_template=_job_template(),
             job_parameter_values={},
-            environment_templates=[(_env_template(), "conda.yaml")],
+            environment_templates=[
+                AttachedEnvironmentTemplate(_env_template(), label="conda.yaml")
+            ],
         )
         a, b, c = job.steps
         assert job.entered_job_environments(a) == [
@@ -165,7 +169,9 @@ class TestCreateJob:
         job = create_job(
             job_template=_job_template(),
             job_parameter_values={},
-            environment_templates=[(_env_template(), "conda.yaml")],
+            environment_templates=[
+                AttachedEnvironmentTemplate(_env_template(), label="conda.yaml")
+            ],
         )
         a, b, c = job.steps
         lic_a = a.environment_parameters_for("Lic")
@@ -268,7 +274,9 @@ class TestCreateJob:
             create_job(
                 job_template=_job_template(),
                 job_parameter_values={},
-                environment_templates=[(_env_template(), "JobTemplate")],
+                environment_templates=[
+                    AttachedEnvironmentTemplate(_env_template(), label="JobTemplate")
+                ],
             )
         assert str(excinfo.value) == (
             "The label of attached Environment Template 0 is 'JobTemplate', the name of the "
@@ -285,7 +293,7 @@ class TestCreateJob:
             )
         assert str(excinfo.value) == (
             "each environment_templates item must be an EnvironmentTemplate or an "
-            f"(EnvironmentTemplate, label) tuple, got {type(item).__name__}"
+            f"AttachedEnvironmentTemplate, got {type(item).__name__}"
         )
 
     def test_an_error_path_starts_with_the_label(self) -> None:
@@ -297,7 +305,9 @@ class TestCreateJob:
             create_job(
                 job_template=_job_template(),
                 job_parameter_values={},
-                environment_templates=[(_env_template(env), "conda.yaml")],
+                environment_templates=[
+                    AttachedEnvironmentTemplate(_env_template(env), label="conda.yaml")
+                ],
             )
         assert str(excinfo.value) == (
             "1 validation error for Submission\n"
@@ -387,7 +397,9 @@ class TestParameters:
         values = preprocess_job_parameters(
             job_template=_job_template(),
             job_parameter_values={},
-            environment_templates=[(_env_template(), "conda.yaml")],
+            environment_templates=[
+                AttachedEnvironmentTemplate(_env_template(), label="conda.yaml")
+            ],
             job_template_dir=tmp_path,
             current_working_dir=tmp_path,
         )
@@ -396,7 +408,9 @@ class TestParameters:
     def test_merge_names_the_labeled_source(self) -> None:
         merged = merge_job_parameter_definitions(
             job_template=_job_template(),
-            environment_templates=[(_env_template(), "conda.yaml")],
+            environment_templates=[
+                AttachedEnvironmentTemplate(_env_template(), label="conda.yaml")
+            ],
         )
         assert merged == [
             {"name": "CondaChannel", "type": "STRING", "default": "main", "source": "conda.yaml"},
@@ -406,18 +420,26 @@ class TestParameters:
 
 class TestCheckEnvironmentTemplates:
     def test_an_optional_entry_that_names_nothing_is_a_warning(self) -> None:
-        assert check_environment_templates(job_template=_job_template()) == [
-            "steps[1] -> dependencies[0] -> environment: names Environment 'Conda', which is "
-            "not a jobEnvironments entry of the Job Template, and no Environment Template is "
-            "attached. The entry has 'required: false', so it has no effect (Template Schemas "
-            "§3.2.1 item 2)."
-        ]
+        [warning] = check_environment_templates(job_template=_job_template())
+        message = (
+            "names Environment 'Conda', which is not a jobEnvironments entry of the Job "
+            "Template, and no Environment Template is attached. The entry has 'required: "
+            "false', so it has no effect (Template Schemas §3.2.1 item 2)."
+        )
+        assert (warning.path, warning.message) == (
+            "steps[1] -> dependencies[0] -> environment",
+            message,
+        )
+        assert str(warning) == f"steps[1] -> dependencies[0] -> environment: {message}"
+        assert warning == check_environment_templates(job_template=_job_template())[0]
 
     def test_with_the_attachment_there_is_no_warning(self) -> None:
         assert (
             check_environment_templates(
                 job_template=_job_template(),
-                environment_templates=[(_env_template(), "conda.yaml")],
+                environment_templates=[
+                    AttachedEnvironmentTemplate(_env_template(), label="conda.yaml")
+                ],
             )
             == []
         )
@@ -426,7 +448,9 @@ class TestCheckEnvironmentTemplates:
         with pytest.raises(DecodeValidationError) as excinfo:
             check_environment_templates(
                 job_template=_job_template(),
-                environment_templates=[(_env_template(), "JobTemplate")],
+                environment_templates=[
+                    AttachedEnvironmentTemplate(_env_template(), label="JobTemplate")
+                ],
             )
         assert str(excinfo.value) == (
             "The label of attached Environment Template 0 is 'JobTemplate', the name of the "
@@ -457,11 +481,24 @@ class TestCheckEnvironmentTemplates:
         assert (missing.step_template_dependency_index, missing.environment) == (0, "Conda")
 
 
+class TestAttachedEnvironmentTemplate:
+    def test_fields_and_label_rules(self) -> None:
+        attached = AttachedEnvironmentTemplate(_env_template(), label="conda.yaml")
+        assert attached.label == "conda.yaml"
+        assert attached.template.environment.name == "Conda"
+        assert AttachedEnvironmentTemplate(_env_template()).label is None
+        assert repr(attached) == 'AttachedEnvironmentTemplate(label="conda.yaml")'
+        assert AttachedEnvironmentTemplate.MAX_LABEL_LEN == 1024
+        assert AttachedEnvironmentTemplate.is_valid_label("conda.yaml") is True
+        assert AttachedEnvironmentTemplate.is_valid_label("JobTemplate") is False
+        assert AttachedEnvironmentTemplate.is_valid_label("x" * 1025) is False
+
+
 class TestJobSideTypes:
     def test_document(self) -> None:
-        assert _JT.is_job_template and _JT.index is None and _JT.label is None
+        assert _JT.index is None and _JT.label is None
         assert (str(_JT), repr(_JT)) == ("JobTemplate", "Document.job_template()")
-        assert (_CONDA.is_job_template, _CONDA.index, _CONDA.label) == (False, 0, "conda.yaml")
+        assert (_CONDA.index, _CONDA.label) == (0, "conda.yaml")
         assert (str(_CONDA), repr(_CONDA)) == (
             "conda.yaml",
             'Document.environment_template(0, "conda.yaml")',

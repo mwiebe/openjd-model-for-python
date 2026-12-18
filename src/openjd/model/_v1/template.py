@@ -40,6 +40,7 @@ from openjd._openjd_rs import (
     StepTemplate,
     SimpleAction,
     # ENV_PARAMS (RFC 0010) template-time types
+    AttachedEnvironmentTemplate,
     EnvironmentActivation,
     EnvironmentParameterDefinition,
     ExprField,
@@ -121,6 +122,7 @@ __all__ = (
     "StepScript",
     "StepTemplate",
     # ENV_PARAMS extension types
+    "AttachedEnvironmentTemplate",
     "EnvironmentActivation",
     "EnvironmentParameterDefinition",
     "ExprField",

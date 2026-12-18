@@ -126,6 +126,8 @@ EXPECTED_MODULES: dict[str, str] = {
     "IntTaskParameter": "openjd.model._v1.job",
     "Job": "openjd.model._v1.job",
     # ENV_PARAMS job-side types
+    "SubmissionWarning": "openjd.model._v1.job",
+    "AttachedEnvironmentTemplate": "openjd.model._v1.template",
     "DiscardedHostRequirement": "openjd.model._v1.job",
     "Document": "openjd.model._v1.job",
     "EnvironmentParameterValues": "openjd.model._v1.job",

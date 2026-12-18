@@ -38,10 +38,11 @@ pub(crate) use env_params::{
     PyEnvironmentParameterDefinition, PyExprField,
 };
 pub(crate) use env_params_job::{
-    py_check_environment_templates, py_known_environment_statuses, PyDiscardedHostRequirement,
-    PyDocument, PyEnvironmentParameterValues, PyEnvironmentRef, PyEnvironmentScope,
-    PyEnvironmentStatus, PyHostRequirementKind, PyOptionalEntryNotFound, PyStepEnvironmentStatus,
-    PyStepEnvironmentStatuses, PySupersedingEnvironment,
+    py_check_environment_templates, py_known_environment_statuses, PyAttachedEnvironmentTemplate,
+    PyDiscardedHostRequirement, PyDocument, PyEnvironmentParameterValues, PyEnvironmentRef,
+    PyEnvironmentScope, PyEnvironmentStatus, PyHostRequirementKind, PyOptionalEntryNotFound,
+    PyStepEnvironmentStatus, PyStepEnvironmentStatuses, PySubmissionWarning,
+    PySupersedingEnvironment,
 };
 pub(crate) use errors::{PyDecodeValidationError, PyModelValidationError, PyUnsupportedSchema};
 pub(crate) use job::{

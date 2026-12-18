@@ -330,18 +330,34 @@ to the submission, in the order its Sessions enter them, before the Job
 Template's `jobEnvironments` (Template Schemas §3.2.1). The argument takes the same
 items in `create_job`, `preprocess_job_parameters`,
 `merge_job_parameter_definitions`, `check_environment_templates` and
-`known_environment_statuses` (openjd-model 0.19.0, openjd-rs#680): an `EnvironmentTemplate`, or an
-`(EnvironmentTemplate, label)` tuple. A `label` (`str` or `None`), typically
-the file the template was read from, names the document in messages and in
-`Document`, in place of `EnvironmentTemplate[i]`, so an error path reads
-`conda.yaml -> environment -> ...`. A label that cannot name its document
+`known_environment_statuses` (openjd-model 0.19.0, openjd-rs#680): an
+`EnvironmentTemplate`, or an `AttachedEnvironmentTemplate` (in
+`openjd.model._v1.template`, mirroring openjd-model's
+`AttachedEnvironmentTemplate`). A bare `EnvironmentTemplate` is attached
+without a label, as openjd-model's `From<&EnvironmentTemplate>` does.
+
+```python
+from openjd.model._v1.template import AttachedEnvironmentTemplate
+
+attached = AttachedEnvironmentTemplate(conda, label="conda.yaml")  # label optional
+attached.template                       # EnvironmentTemplate
+attached.label                          # Optional[str]
+AttachedEnvironmentTemplate.MAX_LABEL_LEN        # 1024
+AttachedEnvironmentTemplate.is_valid_label(s)    # bool
+```
+
+A `label`, typically the file the template was read from, names the
+document in messages and in `Document`, in place of
+`EnvironmentTemplate[i]`, so an error path reads
+`conda.yaml -> environment -> ...`. `is_valid_label` checks every label rule
+except the two that compare it with the other attachments. A label that cannot name its document
 unambiguously (empty, over 1024 bytes, not printable, `JobTemplate`, another
 attachment's label or positional name, and the other rules of
 openjd-model's `AttachedEnvironmentTemplate`) raises `DecodeValidationError`
 before any other check: `The label of attached Environment Template 0 is
 'JobTemplate', the name of the Job Template in error paths.` Any other item
 raises `TypeError`: `each environment_templates item must be an
-EnvironmentTemplate or an (EnvironmentTemplate, label) tuple, got str`.
+EnvironmentTemplate or an AttachedEnvironmentTemplate, got str`.
 
 `create_job` attaches them (openjd-model 0.19.0, openjd-rs#680): the Job's
 `job_environments` start with the attached Environments, and
@@ -492,11 +508,18 @@ from openjd.model._v1 import check_environment_templates
 
 warnings = check_environment_templates(
     job_template=template,
-    environment_templates=[(conda, "conda.yaml")],  # optional
+    environment_templates=[AttachedEnvironmentTemplate(conda, label="conda.yaml")],
     validation_context=None,  # defaults to the Job Template's own
 )
-# list[str], each "<path>: <message>"
+# list[SubmissionWarning]
+w = warnings[0]
+w.path        # str, as an error path is written: "steps[1] -> dependencies[0] -> environment"
+w.message     # str
+str(w)        # "<path>: <message>"
 ```
+
+`SubmissionWarning` (in `openjd.model._v1.job`) mirrors openjd-model's
+`SubmissionWarning`; its `path` is the path joined as error paths are.
 
 It returns the warnings: an attached Environment that no `environment:`
 entry can reach because a `jobEnvironments` or `stepEnvironments` entry has
@@ -1055,8 +1078,9 @@ wrote; not entered). For a row whose `scope` is not `STEP`, only `ENTERED`
 is entered.
 
 `Document` names the document that declares something: `Document.job_template()`
-or `Document.environment_template(index, label=None)`, with `is_job_template`,
-`index` and `label`. `str(document)` is the name error paths use
+or `Document.environment_template(index, label=None)`, the two variants of
+openjd-model's `job::Document`, with the second's fields `index` and `label`
+(both `None` for the Job Template). `str(document)` is the name error paths use
 (`JobTemplate`, the label, else `EnvironmentTemplate[i]`). `EnvironmentRef(*,
 document, environment)` names one Environment of the Job; Environment names
 are unique within a document, not across documents, so a consumer keys an
@@ -1130,7 +1154,7 @@ from openjd.model._v1.template import (
     StepScript, StepActions, EmbeddedFile,
     HostRequirements, AmountRequirement, AttributeRequirement,
     StepDependency, CancelationMode, SimpleAction,
-    # ENV_PARAMS (unstable, see "ENV_PARAMS" below)
+    # ENV_PARAMS (see "ENV_PARAMS" below)
     EnvironmentActivation, EnvironmentParameterDefinition, ExprField,
 )
 ```
@@ -1369,10 +1393,6 @@ The v0 (pure-Python) model does not support `ENV_PARAMS`: it is not an
 `ExtensionName`, so decoding a template that lists it raises
 `DecodeValidationError` (`extensions: Unsupported extension names:
 ENV_PARAMS`) even when `supported_extensions` names it.
-
-Before openjd-model 0.19.0, decoding accepted `ENV_PARAMS` only with
-`CallerLimits(accept_unreleased_env_params=True)`, and `create_job` did not
-read the fields. That keyword is gone, and passing it raises `TypeError`.
 
 ```python
 from openjd.model._v1 import decode_job_template
@@ -2204,7 +2224,8 @@ The decoded model containers (``JobTemplate``, ``EnvironmentTemplate``,
 ``Job``, ``Step``, etc.), the ENV_PARAMS job-side records
 (``StepEnvironmentStatuses``, ``StepEnvironmentStatus``,
 ``SupersedingEnvironment``, ``OptionalEntryNotFound``,
-``DiscardedHostRequirement``), and the live ``StepParameterSpaceIterator`` /
+``DiscardedHostRequirement``, ``SubmissionWarning``,
+``AttachedEnvironmentTemplate``), and the live ``StepParameterSpaceIterator`` /
 ``StepDependencyGraph`` types are **not pickleable**, and there are no
 plans to add pickle support to them. The intended round-trip path for a
 decoded template is to keep the source document around (or its parsed

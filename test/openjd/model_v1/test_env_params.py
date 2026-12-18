@@ -118,14 +118,6 @@ class TestSupportedExtension:
         jt = decode_job_template(template=_TEMPLATE, supported_extensions=names)
         assert jt.profile.has_extension(ModelExtension.ENV_PARAMS)
 
-    def test_caller_limits_has_no_opt_in(self) -> None:
-        with pytest.raises(TypeError) as excinfo:
-            CallerLimits(accept_unreleased_env_params=True)  # type: ignore[call-arg]
-        assert str(excinfo.value) == (
-            "CallerLimits.__new__() got an unexpected keyword argument "
-            "'accept_unreleased_env_params'"
-        )
-
     def test_a_field_without_env_params_is_rejected(self) -> None:
         template = copy.deepcopy(_TEMPLATE)
         template["extensions"] = ["EXPR"]

@@ -28,9 +28,11 @@ use crate::expr::PySerializedSymbolTable;
 
 // ── Document ──
 
-/// The document of a Job Environment: the Job Template, or the
-/// Environment Template attached at ``index`` (with an optional ``label``
-/// that names it in messages).
+/// The document of a submission that declares something: the Job Template,
+/// or the Environment Template attached at ``index``, with the ``label``
+/// the caller gave it. Mirrors the two variants of ``openjd_model::job::Document``:
+/// ``Document.job_template()`` and ``Document.environment_template(index, label)``
+/// build them, and ``index`` and ``label`` are ``None`` for the Job Template.
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
 #[pyclass(
     module = "openjd.model._v1.job",
@@ -66,12 +68,6 @@ impl PyDocument {
                 label: label.map(str::to_owned),
             },
         }
-    }
-
-    /// Whether this is the Job Template.
-    #[getter]
-    fn is_job_template(&self) -> bool {
-        matches!(self.inner, Document::JobTemplate)
     }
 
     /// The attachment index, or ``None`` for the Job Template.
@@ -840,34 +836,89 @@ impl PyStepEnvironmentStatuses {
 
 // ── Attachments ──
 
-/// One item of an ``environment_templates`` argument: an
-/// ``EnvironmentTemplate``, or an ``(EnvironmentTemplate, label)`` pair
-/// whose ``label`` (a ``str`` or ``None``) names the document in messages
-/// in place of ``EnvironmentTemplate[i]``.
-pub(crate) struct PyAttachedEnvironmentTemplateArg {
+/// One Environment Template attached to a submission, with an optional
+/// ``label`` naming the document in messages in place of
+/// ``EnvironmentTemplate[i]`` (typically the file the template was read
+/// from). Mirrors ``openjd_model::AttachedEnvironmentTemplate``. Wherever an
+/// attachment is taken, a bare ``EnvironmentTemplate`` is the same as
+/// ``AttachedEnvironmentTemplate(template)``.
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
+#[pyclass(
+    module = "openjd.model._v1.template",
+    name = "AttachedEnvironmentTemplate",
+    frozen,
+    from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PyAttachedEnvironmentTemplate {
     template: EnvironmentTemplate,
     label: Option<String>,
 }
+
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
+#[pymethods]
+impl PyAttachedEnvironmentTemplate {
+    #[new]
+    #[pyo3(signature = (template, *, label=None))]
+    fn new(template: &PyEnvironmentTemplate, label: Option<String>) -> Self {
+        Self {
+            template: template.inner.clone(),
+            label,
+        }
+    }
+
+    /// The longest label, in bytes, that job creation accepts.
+    #[classattr]
+    const MAX_LABEL_LEN: usize = AttachedEnvironmentTemplate::MAX_LABEL_LEN;
+
+    /// Whether job creation accepts ``label`` on its own: every label rule
+    /// except the two that compare it with the other attachments.
+    #[staticmethod]
+    fn is_valid_label(label: &str) -> bool {
+        AttachedEnvironmentTemplate::is_valid_label(label)
+    }
+
+    #[getter]
+    fn template(&self) -> PyEnvironmentTemplate {
+        PyEnvironmentTemplate {
+            inner: self.template.clone(),
+        }
+    }
+
+    #[getter]
+    fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    fn __repr__(&self) -> String {
+        match &self.label {
+            Some(l) => format!("AttachedEnvironmentTemplate(label={l:?})"),
+            None => "AttachedEnvironmentTemplate(label=None)".to_string(),
+        }
+    }
+}
+
+/// One item of an ``environment_templates`` argument: an
+/// ``AttachedEnvironmentTemplate``, or an ``EnvironmentTemplate`` attached
+/// without a label.
+pub(crate) struct PyAttachedEnvironmentTemplateArg(PyAttachedEnvironmentTemplate);
 
 impl<'a, 'py> FromPyObject<'a, 'py> for PyAttachedEnvironmentTemplateArg {
     type Error = PyErr;
 
     fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(a) = obj.extract::<PyAttachedEnvironmentTemplate>() {
+            return Ok(Self(a));
+        }
         if let Ok(t) = obj.extract::<PyEnvironmentTemplate>() {
-            return Ok(Self {
+            return Ok(Self(PyAttachedEnvironmentTemplate {
                 template: t.inner,
                 label: None,
-            });
-        }
-        if let Ok((t, label)) = obj.extract::<(PyEnvironmentTemplate, Option<String>)>() {
-            return Ok(Self {
-                template: t.inner,
-                label,
-            });
+            }));
         }
         Err(pyo3::exceptions::PyTypeError::new_err(format!(
             "each environment_templates item must be an EnvironmentTemplate or an \
-             (EnvironmentTemplate, label) tuple, got {}",
+             AttachedEnvironmentTemplate, got {}",
             obj.get_type().name()?
         )))
     }
@@ -876,9 +927,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyAttachedEnvironmentTemplateArg {
 #[cfg(feature = "stub-gen")]
 impl pyo3_stub_gen::PyStubType for PyAttachedEnvironmentTemplateArg {
     fn type_output() -> pyo3_stub_gen::TypeInfo {
-        use pyo3_stub_gen::PyStubType;
-        PyEnvironmentTemplate::type_output()
-            | <(PyEnvironmentTemplate, Option<String>) as PyStubType>::type_output()
+        PyEnvironmentTemplate::type_output() | PyAttachedEnvironmentTemplate::type_output()
     }
 }
 
@@ -896,7 +945,7 @@ pub(crate) fn attached_refs(
 ) -> Vec<AttachedEnvironmentTemplate<'_>> {
     owned
         .iter()
-        .map(|a| {
+        .map(|PyAttachedEnvironmentTemplateArg(a)| {
             let attached = AttachedEnvironmentTemplate::new(&a.template);
             match &a.label {
                 Some(label) => attached.with_label(label),
@@ -904,6 +953,56 @@ pub(crate) fn attached_refs(
             }
         })
         .collect()
+}
+
+// ── SubmissionWarning ──
+
+/// A condition of a submission that does not reject it but that its author
+/// should hear about, which ``check_environment_templates`` reports.
+/// Mirrors ``openjd_model::SubmissionWarning``; ``str()`` is
+/// ``"<path>: <message>"``, as an error is written.
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
+#[pyclass(
+    module = "openjd.model._v1.job",
+    name = "SubmissionWarning",
+    frozen,
+    eq,
+    from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PySubmissionWarning {
+    inner: openjd_model::SubmissionWarning,
+}
+
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
+#[pymethods]
+impl PySubmissionWarning {
+    /// Where the condition is, written as an error path is
+    /// (``steps[1] -> dependencies[0] -> environment``).
+    #[getter]
+    fn path(&self) -> String {
+        let text = self.inner.to_string();
+        let suffix = format!(": {}", self.inner.message);
+        text.strip_suffix(&suffix).unwrap_or(&text).to_string()
+    }
+
+    /// What the condition is.
+    #[getter]
+    fn message(&self) -> &str {
+        &self.inner.message
+    }
+
+    fn __str__(&self) -> String {
+        self.inner.to_string()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "SubmissionWarning(path={:?}, message={:?})",
+            self.path(),
+            self.inner.message
+        )
+    }
 }
 
 fn context_or_default(
@@ -920,11 +1019,11 @@ fn context_or_default(
 /// would attach to its submission, in attachment order, before any Job
 /// Parameter value is known (Template Schemas §3.2, last paragraph).
 ///
-/// Items of ``environment_templates`` are an ``EnvironmentTemplate``, or an
-/// ``(EnvironmentTemplate, label)`` tuple whose ``label`` names the document
-/// in messages. ``validation_context`` defaults to the Job Template's own.
+/// Items of ``environment_templates`` are an ``EnvironmentTemplate`` or an
+/// ``AttachedEnvironmentTemplate``. ``validation_context`` defaults to the
+/// Job Template's own.
 ///
-/// Returns the warnings, each ``"<path>: <message>"``: an attached
+/// Returns the ``SubmissionWarning``s: an attached
 /// Environment that no ``environment:`` entry can reach because a
 /// ``jobEnvironments`` or ``stepEnvironments`` entry has its name, and an
 /// enabled ``required: false`` entry that names no Environment. Raises
@@ -942,13 +1041,16 @@ pub(crate) fn py_check_environment_templates(
     job_template: &PyJobTemplate,
     environment_templates: Option<Vec<PyAttachedEnvironmentTemplateArg>>,
     validation_context: Option<&PyValidationContext>,
-) -> PyResult<Vec<String>> {
+) -> PyResult<Vec<PySubmissionWarning>> {
     let owned = extract_attachments(environment_templates);
     let attached = attached_refs(&owned);
     let ctx = context_or_default(job_template, validation_context);
     let warnings = openjd_model::check_environment_templates(&job_template.inner, &attached, &ctx)
         .map_err(model_err_to_py)?;
-    Ok(warnings.iter().map(ToString::to_string).collect())
+    Ok(warnings
+        .into_iter()
+        .map(|inner| PySubmissionWarning { inner })
+        .collect())
 }
 
 /// What ``check_environment_templates`` knows of each Step's Environments

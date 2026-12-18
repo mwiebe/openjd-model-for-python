@@ -204,6 +204,8 @@ fn openjd_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySupersedingEnvironment>()?;
     m.add_class::<PyOptionalEntryNotFound>()?;
     m.add_class::<PyStepEnvironmentStatuses>()?;
+    m.add_class::<PyAttachedEnvironmentTemplate>()?;
+    m.add_class::<PySubmissionWarning>()?;
     m.add_class::<PyExprField>()?;
     m.add_class::<PyEnvironmentParameterDefinition>()?;
     m.add_function(wrap_pyfunction!(
