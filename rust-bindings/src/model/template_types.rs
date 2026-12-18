@@ -19,14 +19,14 @@
 //! in the bindings.
 
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyList};
 #[cfg(feature = "stub-gen")]
 use pyo3_stub_gen::derive::*;
 
 use openjd_model::template::{
-    Action, AmountRequirement, AttributeRequirement, CancelationMode, EmbeddedFile, Environment,
-    EnvironmentActions, EnvironmentScript, HostRequirements, SimpleAction, StepActions,
-    StepDependency, StepScript, StepTemplate,
+    Action, AmountRequirement, AttributeRequirement, AttributeValues, CancelationMode,
+    EmbeddedFile, Environment, EnvironmentActions, EnvironmentScript, HostRequirements,
+    SimpleAction, StepActions, StepDependency, StepScript, StepTemplate,
 };
 use openjd_model::types::{EndOfLine, FileType};
 
@@ -1183,6 +1183,103 @@ impl PyAmountRequirement {
     }
 }
 
+/// An `any_of` / `all_of` argument: a list of format strings, or one format
+/// string for the `<ListExpressionString>` form.
+pub(crate) enum PyAttributeValuesArg {
+    List(Vec<PyFormatString>),
+    Expression(PyFormatString),
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for PyAttributeValuesArg {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(fs) = obj.extract::<PyFormatString>() {
+            return Ok(Self::Expression(fs));
+        }
+        if let Ok(items) = obj.extract::<Vec<PyFormatString>>() {
+            return Ok(Self::List(items));
+        }
+        let mut type_name = obj.get_type().name()?.to_string();
+        // Name the first element that is not a FormatString, for a sequence
+        // (not a str, whose elements are characters).
+        let items = if obj.is_instance_of::<pyo3::types::PyString>() {
+            None
+        } else {
+            obj.try_iter().ok()
+        };
+        if let Some(items) = items {
+            for item in items {
+                let item = item?;
+                if item.extract::<PyFormatString>().is_err() {
+                    type_name = format!("{type_name} containing {}", item.get_type().name()?);
+                    break;
+                }
+            }
+        }
+        Err(pyo3::exceptions::PyTypeError::new_err(format!(
+            "any_of and all_of must each be a list of FormatString, or one FormatString for \
+             the <ListExpressionString> form, got {type_name}"
+        )))
+    }
+}
+
+impl PyAttributeValuesArg {
+    fn into_inner(self) -> AttributeValues {
+        match self {
+            Self::List(v) => AttributeValues::List(v.into_iter().map(|fs| fs.inner).collect()),
+            Self::Expression(fs) => AttributeValues::Expression(fs.inner),
+        }
+    }
+}
+
+/// `AttributeValues` as Python: a `list[FormatString]` for the list form,
+/// one `FormatString` for the expression form.
+pub(crate) struct PyAttributeValuesOut(AttributeValues);
+
+impl<'py> IntoPyObject<'py> for PyAttributeValuesOut {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        Ok(match self.0 {
+            AttributeValues::List(items) => {
+                PyList::new(py, items.into_iter().map(|inner| PyFormatString { inner }))?.into_any()
+            }
+            AttributeValues::Expression(inner) => {
+                PyFormatString { inner }.into_pyobject(py)?.into_any()
+            }
+        })
+    }
+}
+
+#[cfg(feature = "stub-gen")]
+fn attribute_values_type() -> pyo3_stub_gen::TypeInfo {
+    use pyo3_stub_gen::PyStubType;
+    pyo3_stub_gen::TypeInfo::list_of::<PyFormatString>() | PyFormatString::type_output()
+}
+
+#[cfg(feature = "stub-gen")]
+impl pyo3_stub_gen::PyStubType for PyAttributeValuesOut {
+    fn type_output() -> pyo3_stub_gen::TypeInfo {
+        attribute_values_type()
+    }
+}
+
+#[cfg(feature = "stub-gen")]
+impl pyo3_stub_gen::PyStubType for PyAttributeValuesArg {
+    fn type_output() -> pyo3_stub_gen::TypeInfo {
+        attribute_values_type()
+    }
+
+    /// Any sequence of format strings is accepted for the list form.
+    fn type_input() -> pyo3_stub_gen::TypeInfo {
+        use pyo3_stub_gen::PyStubType;
+        <Vec<PyFormatString> as PyStubType>::type_input() | PyFormatString::type_input()
+    }
+}
+
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
 #[pyclass(
     module = "openjd.model._v1.template",
@@ -1197,18 +1294,21 @@ pub(crate) struct PyAttributeRequirement {
 #[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
 #[pymethods]
 impl PyAttributeRequirement {
+    /// `any_of` and `all_of` each take a list of `FormatString`s, or, for
+    /// the `ENV_PARAMS` `<ListExpressionString>` form (Template Schemas
+    /// §3.3.2), one `FormatString` written in place of the list.
     #[new]
     #[pyo3(signature = (*, name, any_of=None, all_of=None))]
     fn new(
         name: PyFormatString,
-        any_of: Option<Vec<PyFormatString>>,
-        all_of: Option<Vec<PyFormatString>>,
+        any_of: Option<PyAttributeValuesArg>,
+        all_of: Option<PyAttributeValuesArg>,
     ) -> Self {
         PyAttributeRequirement {
             inner: AttributeRequirement {
                 name: name.inner,
-                any_of: any_of.map(|v| v.into_iter().map(|fs| fs.inner).collect()),
-                all_of: all_of.map(|v| v.into_iter().map(|fs| fs.inner).collect()),
+                any_of: any_of.map(PyAttributeValuesArg::into_inner),
+                all_of: all_of.map(PyAttributeValuesArg::into_inner),
             },
         }
     }
@@ -1224,33 +1324,29 @@ impl PyAttributeRequirement {
         }
     }
 
+    /// The `anyOf` values: a list of `FormatString`s, or one `FormatString`
+    /// when the template writes the `ENV_PARAMS` `<ListExpressionString>`
+    /// form in place of the list (Template Schemas §3.3.2).
     #[getter]
-    fn any_of(&self) -> Option<Vec<PyFormatString>> {
-        self.inner.any_of.as_ref().map(|v| {
-            v.iter()
-                .map(|fs| PyFormatString { inner: fs.clone() })
-                .collect()
-        })
+    fn any_of(&self) -> Option<PyAttributeValuesOut> {
+        self.inner.any_of.clone().map(PyAttributeValuesOut)
     }
 
     #[getter]
     #[pyo3(name = "anyOf")]
-    fn any_of_camel(&self) -> Option<Vec<PyFormatString>> {
+    fn any_of_camel(&self) -> Option<PyAttributeValuesOut> {
         self.any_of()
     }
 
+    /// The `allOf` values, in the same forms as `any_of`.
     #[getter]
-    fn all_of(&self) -> Option<Vec<PyFormatString>> {
-        self.inner.all_of.as_ref().map(|v| {
-            v.iter()
-                .map(|fs| PyFormatString { inner: fs.clone() })
-                .collect()
-        })
+    fn all_of(&self) -> Option<PyAttributeValuesOut> {
+        self.inner.all_of.clone().map(PyAttributeValuesOut)
     }
 
     #[getter]
     #[pyo3(name = "allOf")]
-    fn all_of_camel(&self) -> Option<Vec<PyFormatString>> {
+    fn all_of_camel(&self) -> Option<PyAttributeValuesOut> {
         self.all_of()
     }
 

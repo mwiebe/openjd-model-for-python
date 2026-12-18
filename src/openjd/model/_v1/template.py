@@ -39,9 +39,7 @@ from openjd._openjd_rs import (
     # Structural types with no name collision
     StepTemplate,
     SimpleAction,
-    # ENV_PARAMS extension types (unstable upstream: decoding accepts a
-    # template that lists ENV_PARAMS only with
-    # ``CallerLimits(accept_unreleased_env_params=True)``).
+    # ENV_PARAMS (RFC 0010) template-time types
     EnvironmentActivation,
     EnvironmentParameterDefinition,
     ExprField,

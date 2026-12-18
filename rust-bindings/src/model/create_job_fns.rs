@@ -6,13 +6,13 @@ use pyo3::types::PyDict;
 #[cfg(feature = "stub-gen")]
 use pyo3_stub_gen::derive::*;
 
-use openjd_model::template::EnvironmentTemplate;
 use openjd_model::types::JobParameterInputValues;
 use openjd_model::JobParameterType;
 use openjd_model::PathParameterOptions;
 
 use crate::expr::expr_value::py_to_expr_value;
 
+use super::env_params_job::{attached_refs, extract_attachments, PyAttachedEnvironmentTemplateArg};
 use super::errors::model_err_to_py;
 use super::job::{PyEnvironment, PyJob, PyStep};
 use super::template::{PyEnvironmentTemplate, PyJobTemplate};
@@ -51,14 +51,24 @@ fn extract_input_values(py_dict: &Bound<'_, PyDict>) -> PyResult<JobParameterInp
     Ok(result)
 }
 
-fn extract_env_templates(
-    env_templates: Option<Vec<PyEnvironmentTemplate>>,
-) -> Vec<EnvironmentTemplate> {
-    env_templates
-        .map(|v| v.into_iter().map(|e| e.inner).collect())
-        .unwrap_or_default()
-}
-
+/// Create a Job from a Job Template, its Job Parameter values, and the
+/// Environment Templates attached to the submission.
+///
+/// The values go through ``preprocess_job_parameters`` first, against the
+/// Job Template's and the attached Environment Templates' merged
+/// definitions. With ``ENV_PARAMS`` (RFC 0010) each Step of the Job
+/// carries what job creation decided about its Environments
+/// (``Step.environment_statuses``) and the values it enters them with
+/// (``Step.environment_parameters``), and ``Job.job_environments`` starts
+/// with the attached Environments (``Job.job_environment_documents``).
+///
+/// ``environment_templates`` are the Environment Templates the scheduler
+/// attaches to the submission, in the order its Sessions enter them, before
+/// the Job Template's ``jobEnvironments``. Each item is an
+/// ``EnvironmentTemplate``, or an ``(EnvironmentTemplate, label)`` tuple
+/// whose ``label`` names the document in messages in place of
+/// ``EnvironmentTemplate[i]``; a label that cannot name its document
+/// unambiguously raises ``DecodeValidationError``.
 #[cfg_attr(
     feature = "stub-gen",
     gen_stub_pyfunction(module = "openjd._openjd_rs")
@@ -68,10 +78,11 @@ fn extract_env_templates(
 pub(crate) fn py_create_job(
     job_template: &PyJobTemplate,
     job_parameter_values: &Bound<'_, PyDict>,
-    environment_templates: Option<Vec<PyEnvironmentTemplate>>,
+    environment_templates: Option<Vec<PyAttachedEnvironmentTemplateArg>>,
     validation_context: Option<&super::profile::PyValidationContext>,
 ) -> PyResult<PyJob> {
-    let env_templates = extract_env_templates(environment_templates);
+    let owned = extract_attachments(environment_templates);
+    let attached = attached_refs(&owned);
 
     // Match the v0 (pure-Python) reference's behaviour: route the
     // caller-supplied parameter values through ``preprocess_job_parameters``
@@ -106,7 +117,7 @@ pub(crate) fn py_create_job(
     let params = openjd_model::preprocess_job_parameters(
         &job_template.inner,
         &input_values,
-        &env_templates,
+        &attached,
         &path_opts,
     )
     .map_err(model_err_to_py)?;
@@ -117,11 +128,21 @@ pub(crate) fn py_create_job(
         Some(vc) => vc.inner.clone(),
         None => job_template.inner.default_validation_context(),
     };
-    let job =
-        openjd_model::create_job(&job_template.inner, &params, &ctx).map_err(model_err_to_py)?;
+    let job = openjd_model::create_job(&job_template.inner, &attached, &params, &ctx)
+        .map_err(model_err_to_py)?;
     Ok(PyJob { inner: job })
 }
 
+/// Resolve Job Parameter values against the merged definitions of the Job
+/// Template and the attached Environment Templates.
+///
+/// ``environment_templates`` are the Environment Templates the scheduler
+/// attaches to the submission, in the order its Sessions enter them, before
+/// the Job Template's ``jobEnvironments``. Each item is an
+/// ``EnvironmentTemplate``, or an ``(EnvironmentTemplate, label)`` tuple
+/// whose ``label`` names the document in messages in place of
+/// ``EnvironmentTemplate[i]``; a label that cannot name its document
+/// unambiguously raises ``DecodeValidationError``.
 #[cfg_attr(
     feature = "stub-gen",
     gen_stub_pyfunction(module = "openjd._openjd_rs")
@@ -132,13 +153,14 @@ pub(crate) fn py_preprocess_job_parameters(
     py: Python<'_>,
     job_template: &PyJobTemplate,
     job_parameter_values: &Bound<'_, PyDict>,
-    environment_templates: Option<Vec<PyEnvironmentTemplate>>,
+    environment_templates: Option<Vec<PyAttachedEnvironmentTemplateArg>>,
     job_template_dir: std::path::PathBuf,
     current_working_dir: std::path::PathBuf,
     allow_job_template_dir_walk_up: bool,
 ) -> PyResult<Py<PyDict>> {
     let input_values = extract_input_values(job_parameter_values)?;
-    let env_templates = extract_env_templates(environment_templates);
+    let owned = extract_attachments(environment_templates);
+    let attached = attached_refs(&owned);
     // Pass ``job_template_dir`` through verbatim so the upstream
     // diagnostic ("The value supplied for the job template dir, X,
     // is not an absolute path.") names the path the caller actually
@@ -163,7 +185,7 @@ pub(crate) fn py_preprocess_job_parameters(
     let result = openjd_model::preprocess_job_parameters(
         &job_template.inner,
         &input_values,
-        &env_templates,
+        &attached,
         &path_opts,
     )
     .map_err(model_err_to_py)?;
@@ -177,6 +199,16 @@ pub(crate) fn py_preprocess_job_parameters(
     Ok(out.unbind())
 }
 
+/// Merge the Job Parameter definitions of the Job Template and the
+/// attached Environment Templates.
+///
+/// ``environment_templates`` are the Environment Templates the scheduler
+/// attaches to the submission, in the order its Sessions enter them, before
+/// the Job Template's ``jobEnvironments``. Each item is an
+/// ``EnvironmentTemplate``, or an ``(EnvironmentTemplate, label)`` tuple
+/// whose ``label`` names the document in messages in place of
+/// ``EnvironmentTemplate[i]``; a label that cannot name its document
+/// unambiguously raises ``DecodeValidationError``.
 #[cfg_attr(
     feature = "stub-gen",
     gen_stub_pyfunction(module = "openjd._openjd_rs")
@@ -186,10 +218,11 @@ pub(crate) fn py_preprocess_job_parameters(
 pub(crate) fn py_merge_job_parameter_definitions(
     py: Python<'_>,
     job_template: &PyJobTemplate,
-    environment_templates: Option<Vec<PyEnvironmentTemplate>>,
+    environment_templates: Option<Vec<PyAttachedEnvironmentTemplateArg>>,
 ) -> PyResult<Vec<Py<PyDict>>> {
-    let env_templates = extract_env_templates(environment_templates);
-    let merged = openjd_model::merge_job_parameter_definitions(&job_template.inner, &env_templates)
+    let owned = extract_attachments(environment_templates);
+    let attached = attached_refs(&owned);
+    let merged = openjd_model::merge_job_parameter_definitions(&job_template.inner, &attached)
         .map_err(model_err_to_py)?;
 
     // Collect descriptions by parameter name. The upstream
@@ -201,8 +234,8 @@ pub(crate) fn py_merge_job_parameter_definitions(
     // we walk environment templates first (in order) then the job
     // template last, overwriting on each set description we encounter.
     let mut descriptions: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
-    for et in &env_templates {
-        if let Some(params) = &et.parameter_definitions {
+    for et in &attached {
+        if let Some(params) = &et.template.parameter_definitions {
             for p in params {
                 if let Some(desc) = p.description() {
                     descriptions.insert(p.name(), desc);

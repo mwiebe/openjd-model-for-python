@@ -1,0 +1,978 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Job-side types of the `ENV_PARAMS` extension (RFC 0010), and the
+//! entry points that check a Job Template against attached Environment
+//! Templates.
+//!
+//! Wrap `openjd_model::job::{Document, EnvironmentRef,
+//! EnvironmentParameterValues, StepEnvironmentStatuses,
+//! StepEnvironmentStatus, SupersedingEnvironment, OptionalEntryNotFound,
+//! EnvironmentStatus, EnvironmentScope, DiscardedHostRequirement,
+//! HostRequirementKind}` and `openjd_model::{check_environment_templates,
+//! known_environment_statuses}`.
+
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyTuple, PyType};
+#[cfg(feature = "stub-gen")]
+use pyo3_stub_gen::derive::*;
+
+use openjd_model::job::{Document, EnvironmentParameterValues, EnvironmentRef};
+use openjd_model::template::EnvironmentTemplate;
+use openjd_model::AttachedEnvironmentTemplate;
+
+use super::errors::model_err_to_py;
+use super::profile::PyValidationContext;
+use super::template::{PyEnvironmentTemplate, PyJobTemplate};
+use crate::expr::PySerializedSymbolTable;
+
+// ── Document ──
+
+/// The document of a Job Environment: the Job Template, or the
+/// Environment Template attached at ``index`` (with an optional ``label``
+/// that names it in messages).
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
+#[pyclass(
+    module = "openjd.model._v1.job",
+    name = "Document",
+    frozen,
+    eq,
+    hash,
+    from_py_object
+)]
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PyDocument {
+    pub(crate) inner: Document,
+}
+
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
+#[pymethods]
+impl PyDocument {
+    /// The Job Template.
+    #[staticmethod]
+    fn job_template() -> Self {
+        Self {
+            inner: Document::JobTemplate,
+        }
+    }
+
+    /// The Environment Template attached at ``index``.
+    #[staticmethod]
+    #[pyo3(signature = (index, label=None))]
+    fn environment_template(index: usize, label: Option<&str>) -> Self {
+        Self {
+            inner: Document::EnvironmentTemplate {
+                index,
+                label: label.map(str::to_owned),
+            },
+        }
+    }
+
+    /// Whether this is the Job Template.
+    #[getter]
+    fn is_job_template(&self) -> bool {
+        matches!(self.inner, Document::JobTemplate)
+    }
+
+    /// The attachment index, or ``None`` for the Job Template.
+    #[getter]
+    fn index(&self) -> Option<usize> {
+        match &self.inner {
+            Document::EnvironmentTemplate { index, .. } => Some(*index),
+            _ => None,
+        }
+    }
+
+    /// The attachment label, or ``None``.
+    #[getter]
+    fn label(&self) -> Option<&str> {
+        match &self.inner {
+            Document::EnvironmentTemplate { label, .. } => label.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn __str__(&self) -> String {
+        self.inner.to_string()
+    }
+
+    fn __repr__(&self) -> String {
+        match &self.inner {
+            Document::EnvironmentTemplate { index, label } => match label {
+                Some(l) => format!("Document.environment_template({index}, {l:?})"),
+                None => format!("Document.environment_template({index})"),
+            },
+            _ => "Document.job_template()".to_string(),
+        }
+    }
+
+    /// Pickle support — round-trips through the static constructors.
+    #[allow(clippy::type_complexity)] // pickle reducer tuple shape is by design
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, Py<PyTuple>)> {
+        let cls = py.get_type::<Self>();
+        match &self.inner {
+            Document::EnvironmentTemplate { index, label } => {
+                let args = (*index, label.clone()).into_pyobject(py)?;
+                Ok((cls.getattr("environment_template")?, args.unbind()))
+            }
+            _ => Ok((cls.getattr("job_template")?, PyTuple::empty(py).unbind())),
+        }
+    }
+}
+
+// ── EnvironmentRef ──
+
+/// A Job Environment named by its document and name.
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
+#[pyclass(
+    module = "openjd.model._v1.job",
+    name = "EnvironmentRef",
+    frozen,
+    eq,
+    hash,
+    from_py_object
+)]
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PyEnvironmentRef {
+    pub(crate) inner: EnvironmentRef,
+}
+
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
+#[pymethods]
+impl PyEnvironmentRef {
+    #[new]
+    #[pyo3(signature = (*, document, environment))]
+    fn new(document: &PyDocument, environment: String) -> Self {
+        Self {
+            inner: EnvironmentRef {
+                document: document.inner.clone(),
+                environment,
+            },
+        }
+    }
+
+    #[getter]
+    fn document(&self) -> PyDocument {
+        PyDocument {
+            inner: self.inner.document.clone(),
+        }
+    }
+
+    #[getter]
+    fn environment(&self) -> &str {
+        &self.inner.environment
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "EnvironmentRef(document={}, environment={:?})",
+            PyDocument {
+                inner: self.inner.document.clone()
+            }
+            .__repr__(),
+            self.inner.environment
+        )
+    }
+
+    /// Pickle support — round-trips through ``__init__``.
+    #[allow(clippy::type_complexity)] // pickle reducer tuple shape is by design
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, Py<PyTuple>)> {
+        let helper = py
+            .import("openjd._openjd_rs")?
+            .getattr("_reconstruct_kwargs")?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("document", self.document())?;
+        kwargs.set_item("environment", &self.inner.environment)?;
+        let args = PyTuple::new(py, [py.get_type::<Self>().into_any(), kwargs.into_any()])?;
+        Ok((helper, args.unbind()))
+    }
+}
+
+// ── EnvironmentParameterValues ──
+
+/// The effective ENV_PARAMS values one Step supplies to one Environment.
+///
+/// ``values`` holds one entry per parameter, keyed by the bare parameter
+/// name and typed with the parameter's own expression type (``path``,
+/// ``list[path]``, ``int``, ...). PATH values are not path-mapped; a
+/// RANGE_EXPR value is in canonical form. Pass it to
+/// ``Session.enter_environment(parameters=...)``.
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
+#[pyclass(
+    module = "openjd.model._v1.job",
+    name = "EnvironmentParameterValues",
+    frozen,
+    eq,
+    from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyEnvironmentParameterValues {
+    pub(crate) inner: EnvironmentParameterValues,
+}
+
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
+#[pymethods]
+impl PyEnvironmentParameterValues {
+    /// ``document`` defaults to the Job Template.
+    #[new]
+    #[pyo3(signature = (*, environment, values, document=None))]
+    fn new(
+        environment: String,
+        values: &PySerializedSymbolTable,
+        document: Option<&PyDocument>,
+    ) -> Self {
+        Self {
+            inner: EnvironmentParameterValues {
+                document: document.map(|d| d.inner.clone()).unwrap_or_default(),
+                environment,
+                values: values.inner.clone(),
+            },
+        }
+    }
+
+    #[getter]
+    fn document(&self) -> PyDocument {
+        PyDocument {
+            inner: self.inner.document.clone(),
+        }
+    }
+
+    #[getter]
+    fn environment(&self) -> &str {
+        &self.inner.environment
+    }
+
+    #[getter]
+    fn values(&self) -> PySerializedSymbolTable {
+        PySerializedSymbolTable {
+            inner: self.inner.values.clone(),
+        }
+    }
+
+    /// Template Schemas §3.2.2 equality of the values: the same type and
+    /// string form for each, so a FLOAT by the text it was written with
+    /// (``3.10`` is not ``3.1``), a STRING by code points, and a RANGE_EXPR
+    /// by the integers it denotes. Document and Environment name are not
+    /// compared.
+    fn values_equal(&self, other: &PyEnvironmentParameterValues) -> bool {
+        self.inner.values_equal(&other.inner)
+    }
+
+    /// The JSON transport form, ``{"document": {...}, "environment": ...,
+    /// "values": [...]}``.
+    fn to_json_str(&self) -> PyResult<String> {
+        serde_json::to_string(&self.inner).map_err(|e| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "Failed to serialize EnvironmentParameterValues: {e}"
+            ))
+        })
+    }
+
+    /// Inverse of ``to_json_str``. Raises ``ValueError`` on malformed text.
+    #[classmethod]
+    fn from_json_str(_cls: &Bound<'_, PyType>, json: &str) -> PyResult<Self> {
+        serde_json::from_str(json)
+            .map(|inner| Self { inner })
+            .map_err(|e| {
+                pyo3::exceptions::PyValueError::new_err(format!(
+                    "Failed to parse EnvironmentParameterValues JSON: {e}"
+                ))
+            })
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "EnvironmentParameterValues(environment={:?}, document={})",
+            self.inner.environment,
+            PyDocument {
+                inner: self.inner.document.clone()
+            }
+            .__repr__()
+        )
+    }
+
+    #[allow(clippy::type_complexity)] // pickle reducer tuple shape is by design
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, Py<PyTuple>)> {
+        let json = self.to_json_str()?;
+        let from_json = py.get_type::<Self>().getattr("from_json_str")?;
+        let args = PyTuple::new(py, [json])?;
+        Ok((from_json, args.unbind()))
+    }
+}
+
+// ── DiscardedHostRequirement ──
+
+/// The kind of a discarded ``hostRequirements`` entry (Template Schemas
+/// §3.3): an ``amounts`` entry or an ``attributes`` entry.
+#[cfg_attr(
+    feature = "stub-gen",
+    gen_stub_pyclass_enum(module = "openjd._openjd_rs")
+)]
+#[pyclass(
+    module = "openjd.model._v1.job",
+    name = "HostRequirementKind",
+    eq,
+    eq_int,
+    frozen,
+    hash,
+    from_py_object
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+pub(crate) enum PyHostRequirementKind {
+    AMOUNT = 0,
+    ATTRIBUTE = 1,
+}
+
+impl From<openjd_model::job::HostRequirementKind> for PyHostRequirementKind {
+    fn from(v: openjd_model::job::HostRequirementKind) -> Self {
+        match v {
+            openjd_model::job::HostRequirementKind::Amount => Self::AMOUNT,
+            openjd_model::job::HostRequirementKind::Attribute => Self::ATTRIBUTE,
+        }
+    }
+}
+
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
+#[pymethods]
+impl PyHostRequirementKind {
+    /// Variant name as a string (``"AMOUNT"`` or ``"ATTRIBUTE"``).
+    #[getter]
+    fn name(&self) -> &'static str {
+        match self {
+            Self::AMOUNT => "AMOUNT",
+            Self::ATTRIBUTE => "ATTRIBUTE",
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!("HostRequirementKind.{}", self.name())
+    }
+
+    /// Pickle support — round-trips through the variant name.
+    #[allow(clippy::type_complexity)] // pickle reducer tuple shape is by design
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(
+        Bound<'py, PyAny>,
+        (Bound<'py, pyo3::types::PyType>, &'static str),
+    )> {
+        let helper = py
+            .import("openjd._openjd_rs")?
+            .getattr("_reconstruct_enum")?;
+        Ok((helper, (py.get_type::<Self>(), self.name())))
+    }
+}
+
+/// A host requirement that resolved to nothing for a Step and was
+/// discarded (``ENV_PARAMS``, Template Schemas §3.3): an amount whose
+/// ``min`` and ``max`` both resolved to ``null``, or an attribute whose
+/// ``anyOf`` and ``allOf``, each written as one expression, resolved to
+/// ``null``. For display.
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
+#[pyclass(
+    module = "openjd.model._v1.job",
+    name = "DiscardedHostRequirement",
+    frozen,
+    eq,
+    from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyDiscardedHostRequirement {
+    pub(crate) inner: openjd_model::job::DiscardedHostRequirement,
+}
+
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
+#[pymethods]
+impl PyDiscardedHostRequirement {
+    /// The Environment whose ``hostRequirements`` held it, or ``None`` for
+    /// the Step's own.
+    #[getter]
+    fn environment(&self) -> Option<PyEnvironmentRef> {
+        self.inner
+            .environment
+            .as_ref()
+            .map(|e| PyEnvironmentRef { inner: e.clone() })
+    }
+
+    /// Whether it was an amount or an attribute requirement.
+    #[getter]
+    fn kind(&self) -> PyHostRequirementKind {
+        self.inner.kind.into()
+    }
+
+    /// Its resolved capability name.
+    #[getter]
+    fn name(&self) -> String {
+        self.inner.name.clone()
+    }
+
+    fn __repr__(&self) -> String {
+        let env = match &self.inner.environment {
+            Some(e) => PyEnvironmentRef { inner: e.clone() }.__repr__(),
+            None => "None".to_string(),
+        };
+        format!(
+            "DiscardedHostRequirement(environment={env}, kind={}, name={:?})",
+            PyHostRequirementKind::from(self.inner.kind).__repr__(),
+            self.inner.name
+        )
+    }
+}
+
+// ── Environment statuses ──
+
+/// Whether one Step's Sessions enter an Environment they considered, and if
+/// not, which decision of Template Schemas §7.4.1 left it out.
+#[cfg_attr(
+    feature = "stub-gen",
+    gen_stub_pyclass_enum(module = "openjd._openjd_rs")
+)]
+#[pyclass(
+    module = "openjd.model._v1.job",
+    name = "EnvironmentStatus",
+    eq,
+    eq_int,
+    frozen,
+    hash,
+    from_py_object
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+pub(crate) enum PyEnvironmentStatus {
+    /// The Step's Sessions enter it. For a status whose ``scope`` is not
+    /// ``STEP``, the only one whose Environment is entered.
+    ENTERED = 0,
+    /// A ``BY_DEFAULT`` Environment that a disabled ``environment:`` entry
+    /// of the Step declines (§3.2 item 3.2). Its ``enableIf`` is not
+    /// evaluated for the Step.
+    DECLINED = 1,
+    /// Its own ``enableIf`` (§4 item 6) is false for the Step.
+    DISABLED = 2,
+    /// An earlier Environment of its ``exclusiveGroup`` remains in the
+    /// Step's set (§4 item 7); ``superseded_by`` names it.
+    SUPERSEDED = 3,
+    /// Only from ``known_environment_statuses``, before the Job is
+    /// created: which status it has depends on a value that is not known
+    /// yet.
+    NOT_KNOWN = 4,
+    /// A status this version does not know, read from JSON a later version
+    /// wrote. The Environment is not entered.
+    UNRECOGNIZED = 5,
+}
+
+impl From<openjd_model::job::EnvironmentStatus> for PyEnvironmentStatus {
+    fn from(v: openjd_model::job::EnvironmentStatus) -> Self {
+        match v {
+            openjd_model::job::EnvironmentStatus::Entered => Self::ENTERED,
+            openjd_model::job::EnvironmentStatus::Declined => Self::DECLINED,
+            openjd_model::job::EnvironmentStatus::Disabled => Self::DISABLED,
+            openjd_model::job::EnvironmentStatus::Superseded => Self::SUPERSEDED,
+            openjd_model::job::EnvironmentStatus::NotKnown => Self::NOT_KNOWN,
+            // `EnvironmentStatus` is `#[non_exhaustive]`. Upstream reads a
+            // status it does not know as `Unrecognized`, which means the
+            // Environment is not entered, and so does this arm for a
+            // variant added after these bindings were written.
+            _ => Self::UNRECOGNIZED,
+        }
+    }
+}
+
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
+#[pymethods]
+impl PyEnvironmentStatus {
+    /// Variant name as a string (``"ENTERED"``, ``"DECLINED"``,
+    /// ``"DISABLED"``, ``"SUPERSEDED"``, ``"NOT_KNOWN"`` or
+    /// ``"UNRECOGNIZED"``).
+    #[getter]
+    fn name(&self) -> &'static str {
+        match self {
+            Self::ENTERED => "ENTERED",
+            Self::DECLINED => "DECLINED",
+            Self::DISABLED => "DISABLED",
+            Self::SUPERSEDED => "SUPERSEDED",
+            Self::NOT_KNOWN => "NOT_KNOWN",
+            Self::UNRECOGNIZED => "UNRECOGNIZED",
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!("EnvironmentStatus.{}", self.name())
+    }
+
+    /// Pickle support — round-trips through the variant name.
+    #[allow(clippy::type_complexity)] // pickle reducer tuple shape is by design
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(
+        Bound<'py, PyAny>,
+        (Bound<'py, pyo3::types::PyType>, &'static str),
+    )> {
+        let helper = py
+            .import("openjd._openjd_rs")?
+            .getattr("_reconstruct_enum")?;
+        Ok((helper, (py.get_type::<Self>(), self.name())))
+    }
+}
+
+/// Where an Environment of a Job comes from: the three parts of the Job's
+/// Environment order (Template Schemas §1.1 item 7).
+#[cfg_attr(
+    feature = "stub-gen",
+    gen_stub_pyclass_enum(module = "openjd._openjd_rs")
+)]
+#[pyclass(
+    module = "openjd.model._v1.job",
+    name = "EnvironmentScope",
+    eq,
+    eq_int,
+    frozen,
+    hash,
+    from_py_object
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+pub(crate) enum PyEnvironmentScope {
+    /// An attached Environment Template's ``environment``.
+    ATTACHED = 0,
+    /// A ``jobEnvironments`` entry of the Job Template.
+    JOB = 1,
+    /// A ``stepEnvironments`` entry of the Step.
+    STEP = 2,
+}
+
+impl TryFrom<openjd_model::job::EnvironmentScope> for PyEnvironmentScope {
+    type Error = PyErr;
+
+    fn try_from(v: openjd_model::job::EnvironmentScope) -> PyResult<Self> {
+        match v {
+            openjd_model::job::EnvironmentScope::Attached => Ok(Self::ATTACHED),
+            openjd_model::job::EnvironmentScope::Job => Ok(Self::JOB),
+            openjd_model::job::EnvironmentScope::Step => Ok(Self::STEP),
+            // `EnvironmentScope` is `#[non_exhaustive]`, and no scope can
+            // stand in for one these bindings do not know.
+            _ => Err(pyo3::exceptions::PyNotImplementedError::new_err(
+                "internal error: unknown EnvironmentScope variant",
+            )),
+        }
+    }
+}
+
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
+#[pymethods]
+impl PyEnvironmentScope {
+    /// Variant name as a string (``"ATTACHED"``, ``"JOB"`` or ``"STEP"``).
+    #[getter]
+    fn name(&self) -> &'static str {
+        match self {
+            Self::ATTACHED => "ATTACHED",
+            Self::JOB => "JOB",
+            Self::STEP => "STEP",
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!("EnvironmentScope.{}", self.name())
+    }
+
+    /// Pickle support — round-trips through the variant name.
+    #[allow(clippy::type_complexity)] // pickle reducer tuple shape is by design
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(
+        Bound<'py, PyAny>,
+        (Bound<'py, pyo3::types::PyType>, &'static str),
+    )> {
+        let helper = py
+            .import("openjd._openjd_rs")?
+            .getattr("_reconstruct_enum")?;
+        Ok((helper, (py.get_type::<Self>(), self.name())))
+    }
+}
+
+/// One Environment a Step's Sessions considered, and whether they enter it.
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
+#[pyclass(
+    module = "openjd.model._v1.job",
+    name = "StepEnvironmentStatus",
+    frozen,
+    eq,
+    hash,
+    from_py_object
+)]
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PyStepEnvironmentStatus {
+    pub(crate) inner: openjd_model::job::StepEnvironmentStatus,
+}
+
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
+#[pymethods]
+impl PyStepEnvironmentStatus {
+    /// The document that declares it: an Environment Template for an
+    /// attached one, else the Job Template.
+    #[getter]
+    fn document(&self) -> PyDocument {
+        PyDocument {
+            inner: self.inner.document.clone(),
+        }
+    }
+
+    /// The Environment's ``name``.
+    #[getter]
+    fn environment(&self) -> &str {
+        &self.inner.environment
+    }
+
+    /// Its part of the Job's Environment order. ``ATTACHED`` exactly when
+    /// ``document`` is an Environment Template.
+    #[getter]
+    fn scope(&self) -> PyResult<PyEnvironmentScope> {
+        self.inner.scope.try_into()
+    }
+
+    /// Whether the Step's Sessions enter it, or why not.
+    #[getter]
+    fn status(&self) -> PyEnvironmentStatus {
+        self.inner.status.into()
+    }
+
+    /// The Environment's ``exclusiveGroup``, whatever its ``status``;
+    /// ``None`` for one without, which includes every Step Environment.
+    #[getter]
+    fn exclusive_group(&self) -> Option<&str> {
+        self.inner.exclusive_group.as_deref()
+    }
+
+    /// For a ``SUPERSEDED`` one, the member of its ``exclusiveGroup`` the
+    /// Step's Sessions enter: the earliest in the Job's Environment order
+    /// that remains in the Step's set. ``None`` for every other ``status``.
+    #[getter]
+    fn superseded_by(&self) -> Option<PySupersedingEnvironment> {
+        self.inner
+            .superseded_by
+            .as_ref()
+            .map(|w| PySupersedingEnvironment { inner: w.clone() })
+    }
+
+    fn __repr__(&self) -> PyResult<String> {
+        Ok(format!(
+            "StepEnvironmentStatus(document={}, environment={:?}, scope={}, status={}, \
+             exclusive_group={}, superseded_by={})",
+            PyDocument {
+                inner: self.inner.document.clone()
+            }
+            .__repr__(),
+            self.inner.environment,
+            self.scope()?.__repr__(),
+            self.status().__repr__(),
+            self.inner
+                .exclusive_group
+                .as_ref()
+                .map_or_else(|| "None".to_string(), |g| format!("{g:?}")),
+            match &self.inner.superseded_by {
+                Some(w) => PySupersedingEnvironment { inner: w.clone() }.__repr__()?,
+                None => "None".to_string(),
+            },
+        ))
+    }
+}
+
+/// The Environment that superseded another for a Step
+/// (``StepEnvironmentStatus.superseded_by``): an attached Environment or a
+/// ``jobEnvironments`` entry, since a Step Environment has no
+/// ``exclusiveGroup``. ``document``, ``environment`` and ``scope`` are those
+/// of the winner's own status, so it can be matched on the same three
+/// fields, also when an attached Environment and a ``jobEnvironments`` entry
+/// share a name.
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
+#[pyclass(
+    module = "openjd.model._v1.job",
+    name = "SupersedingEnvironment",
+    frozen,
+    eq,
+    hash,
+    from_py_object
+)]
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PySupersedingEnvironment {
+    pub(crate) inner: openjd_model::job::SupersedingEnvironment,
+}
+
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
+#[pymethods]
+impl PySupersedingEnvironment {
+    /// The document that declares it, as in
+    /// ``StepEnvironmentStatus.document``.
+    #[getter]
+    fn document(&self) -> PyDocument {
+        PyDocument {
+            inner: self.inner.document.clone(),
+        }
+    }
+
+    /// The Environment's ``name``.
+    #[getter]
+    fn environment(&self) -> &str {
+        &self.inner.environment
+    }
+
+    /// Its part of the Job's Environment order: ``ATTACHED`` or ``JOB``.
+    #[getter]
+    fn scope(&self) -> PyResult<PyEnvironmentScope> {
+        self.inner.scope.try_into()
+    }
+
+    fn __repr__(&self) -> PyResult<String> {
+        Ok(format!(
+            "SupersedingEnvironment(document={}, environment={:?}, scope={})",
+            PyDocument {
+                inner: self.inner.document.clone()
+            }
+            .__repr__(),
+            self.inner.environment,
+            self.scope()?.__repr__(),
+        ))
+    }
+}
+
+/// An enabled ``environment:`` entry with ``required: false`` that resolved
+/// to no Environment (Template Schemas §3.2.1 item 2), so it has no effect.
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
+#[pyclass(
+    module = "openjd.model._v1.job",
+    name = "OptionalEntryNotFound",
+    frozen,
+    eq,
+    hash,
+    from_py_object
+)]
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PyOptionalEntryNotFound {
+    pub(crate) inner: openjd_model::job::OptionalEntryNotFound,
+}
+
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
+#[pymethods]
+impl PyOptionalEntryNotFound {
+    /// The entry's 0-based index in the Step template's ``dependencies``
+    /// (the Job Template path ``steps[i] -> dependencies[j]``).
+    /// ``Step.dependencies`` keeps only the Step's ``step:`` entries, so this
+    /// is not an index into that list.
+    #[getter]
+    fn step_template_dependency_index(&self) -> usize {
+        self.inner.step_template_dependency_index
+    }
+
+    /// The Environment name the entry gives.
+    #[getter]
+    fn environment(&self) -> &str {
+        &self.inner.environment
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "OptionalEntryNotFound(step_template_dependency_index={}, environment={:?})",
+            self.inner.step_template_dependency_index, self.inner.environment
+        )
+    }
+}
+
+/// Every Environment one Step considered, with whether its Sessions enter
+/// it, and its optional entries that named nothing.
+///
+/// A Step considers every ``ALWAYS`` and ``BY_DEFAULT`` Environment, every
+/// ``ON_REQUEST`` one an enabled ``environment:`` entry of the Step
+/// requests, and each of its Step Environments. An ``ON_REQUEST``
+/// Environment the Step does not request is not listed.
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
+#[pyclass(
+    module = "openjd.model._v1.job",
+    name = "StepEnvironmentStatuses",
+    frozen,
+    eq,
+    hash,
+    from_py_object
+)]
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PyStepEnvironmentStatuses {
+    pub(crate) inner: openjd_model::job::StepEnvironmentStatuses,
+}
+
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
+#[pymethods]
+impl PyStepEnvironmentStatuses {
+    /// The considered Environments in the Job's Environment order: attached
+    /// ones in attachment order, then the Job Template's
+    /// ``jobEnvironments``, then the Step's ``stepEnvironments``. The
+    /// ``ENTERED`` ones whose ``scope`` is not ``STEP``, in this order, are
+    /// the Environments of the Job the Step's Sessions enter.
+    #[getter]
+    fn environments(&self) -> Vec<PyStepEnvironmentStatus> {
+        self.inner
+            .environments
+            .iter()
+            .map(|e| PyStepEnvironmentStatus { inner: e.clone() })
+            .collect()
+    }
+
+    /// The Step's enabled ``required: false`` entries that named no
+    /// Environment, in the Step template's ``dependencies`` order.
+    #[getter]
+    fn optional_entries_not_found(&self) -> Vec<PyOptionalEntryNotFound> {
+        self.inner
+            .optional_entries_not_found
+            .iter()
+            .map(|n| PyOptionalEntryNotFound { inner: n.clone() })
+            .collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "StepEnvironmentStatuses(environments={}, optional_entries_not_found={})",
+            self.inner.environments.len(),
+            self.inner.optional_entries_not_found.len()
+        )
+    }
+}
+
+// ── Attachments ──
+
+/// One item of an ``environment_templates`` argument: an
+/// ``EnvironmentTemplate``, or an ``(EnvironmentTemplate, label)`` pair
+/// whose ``label`` (a ``str`` or ``None``) names the document in messages
+/// in place of ``EnvironmentTemplate[i]``.
+pub(crate) struct PyAttachedEnvironmentTemplateArg {
+    template: EnvironmentTemplate,
+    label: Option<String>,
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for PyAttachedEnvironmentTemplateArg {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(t) = obj.extract::<PyEnvironmentTemplate>() {
+            return Ok(Self {
+                template: t.inner,
+                label: None,
+            });
+        }
+        if let Ok((t, label)) = obj.extract::<(PyEnvironmentTemplate, Option<String>)>() {
+            return Ok(Self {
+                template: t.inner,
+                label,
+            });
+        }
+        Err(pyo3::exceptions::PyTypeError::new_err(format!(
+            "each environment_templates item must be an EnvironmentTemplate or an \
+             (EnvironmentTemplate, label) tuple, got {}",
+            obj.get_type().name()?
+        )))
+    }
+}
+
+#[cfg(feature = "stub-gen")]
+impl pyo3_stub_gen::PyStubType for PyAttachedEnvironmentTemplateArg {
+    fn type_output() -> pyo3_stub_gen::TypeInfo {
+        use pyo3_stub_gen::PyStubType;
+        PyEnvironmentTemplate::type_output()
+            | <(PyEnvironmentTemplate, Option<String>) as PyStubType>::type_output()
+    }
+}
+
+/// The owned attachments of an ``environment_templates`` argument, in
+/// order. ``None`` is no attachment.
+pub(crate) fn extract_attachments(
+    environment_templates: Option<Vec<PyAttachedEnvironmentTemplateArg>>,
+) -> Vec<PyAttachedEnvironmentTemplateArg> {
+    environment_templates.unwrap_or_default()
+}
+
+/// The borrowed `AttachedEnvironmentTemplate`s openjd-model takes.
+pub(crate) fn attached_refs(
+    owned: &[PyAttachedEnvironmentTemplateArg],
+) -> Vec<AttachedEnvironmentTemplate<'_>> {
+    owned
+        .iter()
+        .map(|a| {
+            let attached = AttachedEnvironmentTemplate::new(&a.template);
+            match &a.label {
+                Some(label) => attached.with_label(label),
+                None => attached,
+            }
+        })
+        .collect()
+}
+
+fn context_or_default(
+    job_template: &PyJobTemplate,
+    validation_context: Option<&PyValidationContext>,
+) -> openjd_model::types::ValidationContext {
+    match validation_context {
+        Some(vc) => vc.inner.clone(),
+        None => job_template.inner.default_validation_context(),
+    }
+}
+
+/// Check a Job Template against the Environment Templates a scheduler
+/// would attach to its submission, in attachment order, before any Job
+/// Parameter value is known (Template Schemas §3.2, last paragraph).
+///
+/// Items of ``environment_templates`` are an ``EnvironmentTemplate``, or an
+/// ``(EnvironmentTemplate, label)`` tuple whose ``label`` names the document
+/// in messages. ``validation_context`` defaults to the Job Template's own.
+///
+/// Returns the warnings, each ``"<path>: <message>"``: an attached
+/// Environment that no ``environment:`` entry can reach because a
+/// ``jobEnvironments`` or ``stepEnvironments`` entry has its name, and an
+/// enabled ``required: false`` entry that names no Environment. Raises
+/// ``ModelValidationError`` for a submission ``create_job`` rejects for
+/// every Job Parameter value, and ``DecodeValidationError`` for a label that
+/// cannot name its document. A submission that passes can still be rejected
+/// by ``create_job``.
+#[cfg_attr(
+    feature = "stub-gen",
+    gen_stub_pyfunction(module = "openjd._openjd_rs")
+)]
+#[pyfunction(name = "check_environment_templates")]
+#[pyo3(signature = (*, job_template, environment_templates=None, validation_context=None))]
+pub(crate) fn py_check_environment_templates(
+    job_template: &PyJobTemplate,
+    environment_templates: Option<Vec<PyAttachedEnvironmentTemplateArg>>,
+    validation_context: Option<&PyValidationContext>,
+) -> PyResult<Vec<String>> {
+    let owned = extract_attachments(environment_templates);
+    let attached = attached_refs(&owned);
+    let ctx = context_or_default(job_template, validation_context);
+    let warnings = openjd_model::check_environment_templates(&job_template.inner, &attached, &ctx)
+        .map_err(model_err_to_py)?;
+    Ok(warnings.iter().map(ToString::to_string).collect())
+}
+
+/// What ``check_environment_templates`` knows of each Step's Environments
+/// before any Job Parameter value is: for each Step of the Job Template,
+/// index for index, every Environment it may consider, with its status
+/// where that is certain and ``EnvironmentStatus.NOT_KNOWN`` where it is
+/// decided only when the Job is created. It raises nothing, not even for a
+/// label: call ``check_environment_templates`` for the errors.
+#[cfg_attr(
+    feature = "stub-gen",
+    gen_stub_pyfunction(module = "openjd._openjd_rs")
+)]
+#[pyfunction(name = "known_environment_statuses")]
+#[pyo3(signature = (*, job_template, environment_templates=None, validation_context=None))]
+pub(crate) fn py_known_environment_statuses(
+    job_template: &PyJobTemplate,
+    environment_templates: Option<Vec<PyAttachedEnvironmentTemplateArg>>,
+    validation_context: Option<&PyValidationContext>,
+) -> Vec<PyStepEnvironmentStatuses> {
+    let owned = extract_attachments(environment_templates);
+    let attached = attached_refs(&owned);
+    let ctx = context_or_default(job_template, validation_context);
+    openjd_model::known_environment_statuses(&job_template.inner, &attached, &ctx)
+        .into_iter()
+        .map(|inner| PyStepEnvironmentStatuses { inner })
+        .collect()
+}

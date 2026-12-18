@@ -11,6 +11,10 @@ use openjd_model::job;
 
 use crate::expr::expr_value::PyExprValue;
 use crate::expr::range_expr::PyRangeExpr;
+use crate::model::env_params_job::{
+    PyDiscardedHostRequirement, PyDocument, PyEnvironmentParameterValues, PyEnvironmentRef,
+    PyStepEnvironmentStatuses,
+};
 use crate::model::types::PyJobParameterType;
 
 // ── PyJob ──
@@ -84,6 +88,34 @@ impl PyJob {
     #[pyo3(name = "jobEnvironments")]
     fn job_environments_camel(&self) -> Option<Vec<PyEnvironment>> {
         self.job_environments()
+    }
+
+    /// ENV_PARAMS: the document that declares each ``job_environments``
+    /// entry, index for index: ``Document.environment_template(i, label)``
+    /// for an Environment Template attached to the submission, whose
+    /// Environments come first, and ``Document.job_template()`` for the Job
+    /// Template's own. ``None`` when no Environment Template is attached.
+    #[getter]
+    fn job_environment_documents(&self) -> Option<Vec<PyDocument>> {
+        self.inner.job_environment_documents.as_ref().map(|docs| {
+            docs.iter()
+                .map(|d| PyDocument { inner: d.clone() })
+                .collect()
+        })
+    }
+
+    /// ENV_PARAMS: the Job Environments (the attached Environments, then the
+    /// ``jobEnvironments`` entries) that ``step``, one of this Job's
+    /// ``steps``, enters, in ``job_environments`` order. Without
+    /// ``Step.environment_statuses`` (no document of the Job lists
+    /// ``ENV_PARAMS``) that is every one. The Step's own
+    /// ``step_environments`` are entered after these and are not listed.
+    fn entered_job_environments(&self, step: &PyStep) -> Vec<PyEnvironmentRef> {
+        self.inner
+            .entered_job_environments(&step.inner)
+            .into_iter()
+            .map(|inner| PyEnvironmentRef { inner })
+            .collect()
     }
 
     fn __repr__(&self) -> String {
@@ -190,6 +222,90 @@ impl PyStep {
     #[pyo3(name = "hostRequirements")]
     fn host_requirements_camel(&self) -> Option<PyHostRequirements> {
         self.host_requirements()
+    }
+
+    /// ENV_PARAMS: the Step's effective Environment parameter values
+    /// (Template Schemas §3.2.2), one entry for each Environment its Sessions
+    /// enter that declares ``envParameterDefinitions``, in the order the
+    /// Sessions enter them. ``None`` when there is none. Pass an entry to
+    /// ``Session.enter_environment(parameters=...)``. Compare two Steps'
+    /// values with ``environment_parameters_equal``, not with ``==``.
+    #[getter]
+    fn environment_parameters(&self) -> Option<Vec<PyEnvironmentParameterValues>> {
+        self.inner.environment_parameters.as_ref().map(|values| {
+            values
+                .iter()
+                .map(|v| PyEnvironmentParameterValues { inner: v.clone() })
+                .collect()
+        })
+    }
+
+    /// ENV_PARAMS: what job creation decided about each Environment the
+    /// Step considered (Template Schemas §7.4.1). ``None`` when no document
+    /// of the Job lists ``ENV_PARAMS``: every Environment then behaves as
+    /// ``ALWAYS``, and the Step's Sessions enter every one.
+    #[getter]
+    fn environment_statuses(&self) -> Option<PyStepEnvironmentStatuses> {
+        self.inner
+            .environment_statuses
+            .as_ref()
+            .map(|s| PyStepEnvironmentStatuses { inner: s.clone() })
+    }
+
+    /// ENV_PARAMS: the host requirements that resolved to nothing for this
+    /// Step and were discarded (Template Schemas §3.3): the Step's own first,
+    /// then each entered Job Environment's, in the Job's Environment order,
+    /// each in written order with amounts first. Empty when there are none.
+    #[getter]
+    fn discarded_host_requirements(&self) -> Vec<PyDiscardedHostRequirement> {
+        self.inner
+            .discarded_host_requirements
+            .iter()
+            .map(|d| PyDiscardedHostRequirement { inner: d.clone() })
+            .collect()
+    }
+
+    /// ENV_PARAMS: whether this Step's Sessions enter the Job Environment
+    /// ``environment`` declared by ``document`` (default: the Job Template).
+    /// True whatever the name when ``environment_statuses`` is ``None``,
+    /// since a Step then enters every Environment of the Job.
+    #[pyo3(signature = (environment, *, document=None))]
+    fn enters_job_environment(&self, environment: &str, document: Option<&PyDocument>) -> bool {
+        let document = document.map(|d| d.inner.clone()).unwrap_or_default();
+        self.inner.enters_job_environment(&document, environment)
+    }
+
+    /// ENV_PARAMS: this Step's ``environment_parameters`` entry for the
+    /// Environment ``environment`` declared by ``document`` (default: the Job
+    /// Template), or ``None`` when its Sessions do not enter that Environment
+    /// or it declares no parameters.
+    #[pyo3(signature = (environment, *, document=None))]
+    fn environment_parameters_for(
+        &self,
+        environment: &str,
+        document: Option<&PyDocument>,
+    ) -> Option<PyEnvironmentParameterValues> {
+        let document = document.map(|d| d.inner.clone()).unwrap_or_default();
+        self.inner
+            .environment_parameters_for(&document, environment)
+            .map(|v| PyEnvironmentParameterValues { inner: v.clone() })
+    }
+
+    /// ENV_PARAMS: whether this Step's Sessions enter the same Job
+    /// Environments as ``other``'s. One Session may run Tasks of both Steps
+    /// without exiting and entering Job Environments between them only when
+    /// this and ``environment_parameters_equal`` hold.
+    fn enters_same_job_environments(&self, other: &PyStep) -> bool {
+        self.inner.enters_same_job_environments(&other.inner)
+    }
+
+    /// ENV_PARAMS: whether this Step's effective Environment parameter
+    /// values equal ``other``'s (Template Schemas §3.2.2): the same
+    /// Environments, and for each parameter the same type and string form,
+    /// so a FLOAT ``3.10`` is not ``3.1``, and a RANGE_EXPR compares by the
+    /// integers it denotes.
+    fn environment_parameters_equal(&self, other: &PyStep) -> bool {
+        self.inner.environment_parameters_equal(&other.inner)
     }
 
     fn __repr__(&self) -> String {
@@ -434,6 +550,17 @@ impl PyEnvironment {
                 .map(|(k, v)| (k.clone(), v.raw().to_string()))
                 .collect()
         })
+    }
+
+    /// The Environment's own resolved symbol table from job creation
+    /// (``Job.Name``, and with ``ENV_PARAMS`` ``Job.EnvNames``), or ``None``.
+    /// Pass it as ``resolved_symtab`` to ``Session.enter_environment``.
+    #[getter]
+    fn resolved_symtab(&self) -> Option<crate::expr::PySerializedSymbolTable> {
+        self.inner
+            .resolved_symtab
+            .as_ref()
+            .map(|st| crate::expr::PySerializedSymbolTable { inner: st.clone() })
     }
 
     fn __repr__(&self) -> String {

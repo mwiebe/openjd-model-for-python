@@ -44,7 +44,7 @@ The `openjd-sessions` crate provides:
 
 Key methods on `Session`:
 - `with_config(SessionConfig)` — constructor
-- `enter_environment(env, resolved_symtab, identifier, os_env_vars)` — async
+- `enter_environment(env, resolved_symtab, parameters, identifier, os_env_vars)` — async
 - `exit_environment(identifier, resolved_symtab, keep_running, os_env_vars)` — async
 - `run_task(script, task_params, resolved_symtab, os_env_vars)` — async
 - `run_subprocess(command, args, timeout, os_env_vars, ...)` — async
@@ -116,6 +116,9 @@ class Session:
     action_status: Optional[ActionStatus]
     environments_entered: list[str]
 
+    # ENV_PARAMS: the values an entered environment was entered with, or None
+    def environment_parameters(self, identifier: str) -> Optional[EnvironmentParameterValues]: ...
+
     def extend_path_mapping_rules(self, additional: list[PathMappingRule]) -> None: ...
 
     # Environment lifecycle (non-blocking — returns once the action is running)
@@ -125,6 +128,7 @@ class Session:
         environment: Environment,
         identifier: Optional[str] = None,
         resolved_symtab: Optional[SerializedSymbolTable] = None,
+        parameters: Optional[EnvironmentParameterValues] = None,
         os_env_vars: Optional[dict[str, str]] = None,
     ) -> str: ...
 
@@ -286,6 +290,20 @@ own `Param.*` from the wrap Environment's own table, not the session's job
 parameter values, so an Environment Template with wrap hooks that wraps a
 Job Environment needs one: build it with
 `create_environment(env_template, job_parameter_values=...)`.
+
+`enter_environment(parameters=...)` takes the Step's ENV_PARAMS values for
+the Environment, `step.environment_parameters_for(name, document=...)`
+(openjd-rs#683 in openjd-sessions 0.13.0). The session binds each value as
+`Env.Param.<name>`, a PATH or LIST[PATH] value path-mapped, and
+`Env.RawParam.<name>`, unmapped, for the Environment's variables, actions
+and embedded files, and keeps them until the Environment is exited, so
+`onExit` sees them too; `environment_parameters(identifier)` returns them.
+Values for a different Environment, or values that cannot be bound, raise
+`SessionError` before anything runs, and the Environment is not entered:
+`Environment 'Other': invalid Environment parameter values: the values are
+for Environment 'Lic'.` Without `parameters`, the session binds no `Env.Param.*`, so
+an action that reads one fails with `Undefined variable: 'Env.Param.<name>'`. The pure-Python `openjd.sessions.Session`
+has no ENV_PARAMS.
 
 A CHUNK[INT] task value must be a `RangeExpr` or a string in
 range-expression form. The session binds `Task.Param.<name>` and

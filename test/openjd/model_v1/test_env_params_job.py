@@ -1,0 +1,483 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""What job creation does with the ``ENV_PARAMS`` fields (RFC 0010).
+
+``create_job`` attaches the Environment Templates it is given, decides each
+Step's Environments (``Step.environment_statuses``) and computes the values
+each Step enters them with (``Step.environment_parameters``).
+``check_environment_templates`` and ``known_environment_statuses`` look at
+the same submission before any Job Parameter value is known.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import pickle
+from typing import Any
+
+import pytest
+
+from openjd.model._v1 import (
+    check_environment_templates,
+    create_job,
+    decode_environment_template,
+    decode_job_template,
+    known_environment_statuses,
+    merge_job_parameter_definitions,
+    preprocess_job_parameters,
+)
+from openjd.model._v1.errors import DecodeValidationError, ModelValidationError
+from openjd.model._v1.job import (
+    Document,
+    EnvironmentParameterValues,
+    EnvironmentRef,
+    EnvironmentScope,
+    EnvironmentStatus,
+    HostRequirementKind,
+)
+from openjd.model._v1.template import TemplateAttributeRequirement
+from openjd.expr import FormatString
+
+_EXTS = ["EXPR", "ENV_PARAMS"]
+
+_ON_RUN = {"actions": {"onRun": {"command": "echo"}}}
+
+_JOB_TEMPLATE: dict[str, Any] = {
+    "specificationVersion": "jobtemplate-2023-09",
+    "extensions": _EXTS,
+    "name": "J",
+    "parameterDefinitions": [{"name": "Fast", "type": "BOOL", "default": True}],
+    "jobEnvironments": [
+        {
+            "name": "Lic",
+            "activation": "ON_REQUEST",
+            "envParameterDefinitions": [
+                {"name": "Seats", "type": "INT", "default": 1},
+                {"name": "Scale", "type": "FLOAT", "default": "1.50"},
+            ],
+            "variables": {"S": "{{Env.Param.Seats}}"},
+        },
+        {"name": "Cache", "enableIf": "Param.Fast", "variables": {"C": "1"}},
+    ],
+    "steps": [
+        {
+            "name": "A",
+            "dependencies": [{"environment": "Lic", "parameters": {"Seats": 4}}],
+            "script": _ON_RUN,
+        },
+        {
+            "name": "B",
+            "dependencies": [
+                {"environment": "Conda", "required": False},
+                {"environment": "Lic"},
+            ],
+            "script": _ON_RUN,
+        },
+        {
+            "name": "C",
+            "dependencies": [{"environment": "Cache", "enableIf": False}],
+            "script": _ON_RUN,
+        },
+    ],
+}
+
+_ENV_TEMPLATE: dict[str, Any] = {
+    "specificationVersion": "environment-2023-09",
+    "extensions": _EXTS,
+    "parameterDefinitions": [{"name": "CondaChannel", "type": "STRING", "default": "main"}],
+    "environment": {
+        "name": "Conda",
+        "activation": "ON_REQUEST",
+        "envParameterDefinitions": [{"name": "Pkgs", "type": "LIST[STRING]", "default": ["a"]}],
+        "variables": {"P": "{{Env.Param.Pkgs[0]}}"},
+    },
+}
+
+
+def _job_template(template: dict[str, Any] = _JOB_TEMPLATE) -> Any:
+    return decode_job_template(template=template, supported_extensions=_EXTS)
+
+
+def _env_template(template: dict[str, Any] = _ENV_TEMPLATE) -> Any:
+    return decode_environment_template(template=template, supported_extensions=_EXTS)
+
+
+def _rows(statuses: Any) -> list[tuple[Any, str, Any, Any]]:
+    return [(r.document, r.environment, r.scope, r.status) for r in statuses.environments]
+
+
+_JT = Document.job_template()
+_CONDA = Document.environment_template(0, "conda.yaml")
+
+
+class TestCreateJob:
+    def test_attached_environments_come_first(self) -> None:
+        job = create_job(
+            job_template=_job_template(),
+            job_parameter_values={},
+            environment_templates=[(_env_template(), "conda.yaml")],
+        )
+        assert job.job_environments is not None
+        assert [e.name for e in job.job_environments] == ["Conda", "Lic", "Cache"]
+        assert job.job_environment_documents == [_CONDA, _JT, _JT]
+
+    def test_each_step_enters_the_environments_its_entries_decide(self) -> None:
+        job = create_job(
+            job_template=_job_template(),
+            job_parameter_values={},
+            environment_templates=[(_env_template(), "conda.yaml")],
+        )
+        a, b, c = job.steps
+        assert job.entered_job_environments(a) == [
+            EnvironmentRef(document=_JT, environment="Lic"),
+            EnvironmentRef(document=_JT, environment="Cache"),
+        ]
+        assert job.entered_job_environments(b) == [
+            EnvironmentRef(document=_CONDA, environment="Conda"),
+            EnvironmentRef(document=_JT, environment="Lic"),
+            EnvironmentRef(document=_JT, environment="Cache"),
+        ]
+        assert job.entered_job_environments(c) == []
+        assert c.environment_statuses is not None
+        assert _rows(c.environment_statuses) == [
+            (_JT, "Cache", EnvironmentScope.JOB, EnvironmentStatus.DECLINED)
+        ]
+        assert a.enters_job_environment("Lic") is True
+        assert c.enters_job_environment("Lic") is False
+        assert b.enters_job_environment("Conda", document=_CONDA) is True
+        assert b.enters_job_environment("Conda") is False
+
+    def test_an_environment_enable_if_false_disables_it(self) -> None:
+        job = create_job(job_template=_job_template(), job_parameter_values={"Fast": False})
+        assert job.job_environment_documents is None
+        a = job.steps[0]
+        assert a.environment_statuses is not None
+        assert _rows(a.environment_statuses) == [
+            (_JT, "Lic", EnvironmentScope.JOB, EnvironmentStatus.ENTERED),
+            (_JT, "Cache", EnvironmentScope.JOB, EnvironmentStatus.DISABLED),
+        ]
+        assert job.entered_job_environments(a) == [EnvironmentRef(document=_JT, environment="Lic")]
+
+    def test_each_step_carries_its_effective_values(self) -> None:
+        job = create_job(
+            job_template=_job_template(),
+            job_parameter_values={},
+            environment_templates=[(_env_template(), "conda.yaml")],
+        )
+        a, b, c = job.steps
+        lic_a = a.environment_parameters_for("Lic")
+        assert lic_a is not None
+        assert json.loads(lic_a.to_json_str()) == {
+            "document": {"kind": "JobTemplate"},
+            "environment": "Lic",
+            "values": [
+                {"name": "Scale", "type": "float", "value": "1.50"},
+                {"name": "Seats", "type": "int", "value": "4"},
+            ],
+        }
+        assert b.environment_parameters is not None
+        assert [(p.document, p.environment) for p in b.environment_parameters] == [
+            (_CONDA, "Conda"),
+            (_JT, "Lic"),
+        ]
+        conda = b.environment_parameters_for("Conda", document=_CONDA)
+        assert conda is not None
+        assert json.loads(conda.to_json_str())["values"] == [
+            {"name": "Pkgs", "type": "list[string]", "value": ["a"]}
+        ]
+        assert b.environment_parameters_for("Conda") is None
+        assert c.environment_parameters is None
+        assert a.enters_same_job_environments(b) is False
+        assert a.environment_parameters_equal(b) is False
+        assert a.environment_parameters_equal(a) is True
+
+    def test_steps_with_equal_values_share_their_environments(self) -> None:
+        template = copy.deepcopy(_JOB_TEMPLATE)
+        template["steps"] = [
+            {
+                "name": n,
+                "dependencies": [{"environment": "Lic", "parameters": {"Scale": scale}}],
+                "script": _ON_RUN,
+            }
+            for n, scale in [("X", "1.50"), ("Y", "1.50"), ("Z", "1.5")]
+        ]
+        x, y, z = create_job(job_template=_job_template(template), job_parameter_values={}).steps
+        assert x.enters_same_job_environments(y) and x.environment_parameters_equal(y)
+        # A FLOAT compares by the text it was written with (Template Schemas §3.2.2).
+        assert x.enters_same_job_environments(z) and not x.environment_parameters_equal(z)
+
+    def test_an_unlabeled_attachment_is_named_by_its_index(self) -> None:
+        job = create_job(
+            job_template=_job_template(),
+            job_parameter_values={},
+            environment_templates=[_env_template()],
+        )
+        assert job.job_environment_documents == [Document.environment_template(0), _JT, _JT]
+
+    def test_a_template_without_env_params_has_no_statuses(self) -> None:
+        template = {
+            "specificationVersion": "jobtemplate-2023-09",
+            "name": "J",
+            "jobEnvironments": [{"name": "E", "variables": {"A": "b"}}],
+            "steps": [{"name": "S", "script": _ON_RUN}],
+        }
+        job = create_job(
+            job_template=decode_job_template(template=template), job_parameter_values={}
+        )
+        step = job.steps[0]
+        assert step.environment_statuses is None
+        assert step.environment_parameters is None
+        assert step.discarded_host_requirements == []
+        assert step.enters_job_environment("Anything") is True
+        assert job.entered_job_environments(step) == [EnvironmentRef(document=_JT, environment="E")]
+
+    def test_a_host_requirement_that_resolves_to_nothing_is_discarded(self) -> None:
+        template = copy.deepcopy(_JOB_TEMPLATE)
+        template["steps"] = [
+            {
+                "name": "S",
+                "hostRequirements": {
+                    "attributes": [
+                        {"name": "attr.worker.os.family", "anyOf": "{{ None }}"},
+                        {"name": "attr.custom", "anyOf": ["a"]},
+                    ]
+                },
+                "script": _ON_RUN,
+            }
+        ]
+        step = create_job(job_template=_job_template(template), job_parameter_values={}).steps[0]
+        [discarded] = step.discarded_host_requirements
+        assert (discarded.environment, discarded.kind, discarded.name) == (
+            None,
+            HostRequirementKind.ATTRIBUTE,
+            "attr.worker.os.family",
+        )
+        assert repr(discarded) == (
+            "DiscardedHostRequirement(environment=None, kind=HostRequirementKind.ATTRIBUTE, "
+            'name="attr.worker.os.family")'
+        )
+        assert step.host_requirements is not None
+        assert step.host_requirements.attributes is not None
+        assert [a.name for a in step.host_requirements.attributes] == ["attr.custom"]
+
+    def test_a_label_that_names_the_job_template_is_refused(self) -> None:
+        with pytest.raises(DecodeValidationError) as excinfo:
+            create_job(
+                job_template=_job_template(),
+                job_parameter_values={},
+                environment_templates=[(_env_template(), "JobTemplate")],
+            )
+        assert str(excinfo.value) == (
+            "The label of attached Environment Template 0 is 'JobTemplate', the name of the "
+            "Job Template in error paths."
+        )
+
+    @pytest.mark.parametrize("item", ["conda.yaml", 1, (None, "x"), ("x",)])
+    def test_an_item_of_the_wrong_type_is_refused(self, item: Any) -> None:
+        with pytest.raises(TypeError) as excinfo:
+            create_job(
+                job_template=_job_template(),
+                job_parameter_values={},
+                environment_templates=[item],
+            )
+        assert str(excinfo.value) == (
+            "each environment_templates item must be an EnvironmentTemplate or an "
+            f"(EnvironmentTemplate, label) tuple, got {type(item).__name__}"
+        )
+
+    def test_an_error_path_starts_with_the_label(self) -> None:
+        env = copy.deepcopy(_ENV_TEMPLATE)
+        env["environment"]["envParameterDefinitions"] = [
+            {"name": "Pkgs", "type": "LIST[STRING]", "default": "{{ Param.CondaChannel * 2 }}"}
+        ]
+        with pytest.raises(ModelValidationError) as excinfo:
+            create_job(
+                job_template=_job_template(),
+                job_parameter_values={},
+                environment_templates=[(_env_template(env), "conda.yaml")],
+            )
+        assert str(excinfo.value) == (
+            "1 validation error for Submission\n"
+            "conda.yaml -> environment -> envParameterDefinitions[0] -> default:\n"
+            "\tfor Step 'B', which does not supply this parameter: could not be resolved as a "
+            "value of type LIST[STRING]: Cannot coerce string to list[string]\n"
+            "  Param.CondaChannel * 2\n"
+            "  ~~~~~~~~~~~~~~~~~~~^~~"
+        )
+
+
+class TestParameters:
+    def test_preprocess_merges_the_attached_definitions(self, tmp_path: Any) -> None:
+        values = preprocess_job_parameters(
+            job_template=_job_template(),
+            job_parameter_values={},
+            environment_templates=[(_env_template(), "conda.yaml")],
+            job_template_dir=tmp_path,
+            current_working_dir=tmp_path,
+        )
+        assert {k: v.value for k, v in values.items()} == {"Fast": "true", "CondaChannel": "main"}
+
+    def test_merge_names_the_labeled_source(self) -> None:
+        merged = merge_job_parameter_definitions(
+            job_template=_job_template(),
+            environment_templates=[(_env_template(), "conda.yaml")],
+        )
+        assert merged == [
+            {"name": "CondaChannel", "type": "STRING", "default": "main", "source": "conda.yaml"},
+            {"name": "Fast", "type": "BOOL", "default": True, "source": "JobTemplate"},
+        ]
+
+
+class TestCheckEnvironmentTemplates:
+    def test_an_optional_entry_that_names_nothing_is_a_warning(self) -> None:
+        assert check_environment_templates(job_template=_job_template()) == [
+            "steps[1] -> dependencies[0] -> environment: names Environment 'Conda', which is "
+            "not a jobEnvironments entry of the Job Template, and no Environment Template is "
+            "attached. The entry has 'required: false', so it has no effect (Template Schemas "
+            "§3.2.1 item 2)."
+        ]
+
+    def test_with_the_attachment_there_is_no_warning(self) -> None:
+        assert (
+            check_environment_templates(
+                job_template=_job_template(),
+                environment_templates=[(_env_template(), "conda.yaml")],
+            )
+            == []
+        )
+
+    def test_a_label_is_checked(self) -> None:
+        with pytest.raises(DecodeValidationError) as excinfo:
+            check_environment_templates(
+                job_template=_job_template(),
+                environment_templates=[(_env_template(), "JobTemplate")],
+            )
+        assert str(excinfo.value) == (
+            "The label of attached Environment Template 0 is 'JobTemplate', the name of the "
+            "Job Template in error paths."
+        )
+
+    def test_known_statuses_leave_an_enable_if_on_a_value_not_known(self) -> None:
+        statuses = known_environment_statuses(
+            job_template=_job_template(), environment_templates=[_env_template()]
+        )
+        attached = Document.environment_template(0)
+        assert [_rows(s) for s in statuses] == [
+            [
+                (_JT, "Lic", EnvironmentScope.JOB, EnvironmentStatus.ENTERED),
+                (_JT, "Cache", EnvironmentScope.JOB, EnvironmentStatus.NOT_KNOWN),
+            ],
+            [
+                (attached, "Conda", EnvironmentScope.ATTACHED, EnvironmentStatus.ENTERED),
+                (_JT, "Lic", EnvironmentScope.JOB, EnvironmentStatus.ENTERED),
+                (_JT, "Cache", EnvironmentScope.JOB, EnvironmentStatus.NOT_KNOWN),
+            ],
+            [(_JT, "Cache", EnvironmentScope.JOB, EnvironmentStatus.DECLINED)],
+        ]
+
+    def test_known_statuses_list_an_optional_entry_that_names_nothing(self) -> None:
+        statuses = known_environment_statuses(job_template=_job_template())
+        [missing] = statuses[1].optional_entries_not_found
+        assert (missing.step_template_dependency_index, missing.environment) == (0, "Conda")
+
+
+class TestJobSideTypes:
+    def test_document(self) -> None:
+        assert _JT.is_job_template and _JT.index is None and _JT.label is None
+        assert (str(_JT), repr(_JT)) == ("JobTemplate", "Document.job_template()")
+        assert (_CONDA.is_job_template, _CONDA.index, _CONDA.label) == (False, 0, "conda.yaml")
+        assert (str(_CONDA), repr(_CONDA)) == (
+            "conda.yaml",
+            'Document.environment_template(0, "conda.yaml")',
+        )
+        unlabeled = Document.environment_template(2)
+        assert (str(unlabeled), repr(unlabeled)) == (
+            "EnvironmentTemplate[2]",
+            "Document.environment_template(2)",
+        )
+        assert {_JT, _CONDA, Document.environment_template(0, "conda.yaml")} == {_JT, _CONDA}
+        assert _CONDA != unlabeled
+
+    @pytest.mark.parametrize("document", [_JT, _CONDA, Document.environment_template(3)])
+    def test_document_pickles(self, document: Document) -> None:
+        assert pickle.loads(pickle.dumps(document)) == document
+
+    def test_environment_ref_pickles(self) -> None:
+        ref = EnvironmentRef(document=_CONDA, environment="Conda")
+        assert pickle.loads(pickle.dumps(ref)) == ref
+        assert repr(ref) == (
+            'EnvironmentRef(document=Document.environment_template(0, "conda.yaml"), '
+            'environment="Conda")'
+        )
+
+    def test_environment_parameter_values_round_trip(self) -> None:
+        job = create_job(job_template=_job_template(), job_parameter_values={})
+        values = job.steps[0].environment_parameters_for("Lic")
+        assert values is not None
+        assert (values.document, values.environment) == (_JT, "Lic")
+        assert values.values.to_json_str() == json.dumps(
+            json.loads(values.to_json_str())["values"], separators=(",", ":")
+        )
+        again = EnvironmentParameterValues.from_json_str(values.to_json_str())
+        assert again == values and again.values_equal(values)
+        assert pickle.loads(pickle.dumps(values)) == values
+        built = EnvironmentParameterValues(environment="Lic", values=values.values)
+        assert built == values
+        assert repr(values) == (
+            'EnvironmentParameterValues(environment="Lic", document=Document.job_template())'
+        )
+
+    def test_environment_parameter_values_from_bad_json(self) -> None:
+        with pytest.raises(ValueError) as excinfo:
+            EnvironmentParameterValues.from_json_str("{}")
+        assert str(excinfo.value).startswith(
+            "Failed to parse EnvironmentParameterValues JSON: missing field `document`"
+        )
+
+    def test_environment_resolved_symtab(self) -> None:
+        template = copy.deepcopy(_JOB_TEMPLATE)
+        template["jobEnvironments"][1]["variables"] = {"C": "{{ Job.Name }} {{ Job.EnvNames[0] }}"}
+        job = create_job(job_template=_job_template(template), job_parameter_values={})
+        assert job.job_environments is not None
+        symtab = job.job_environments[1].resolved_symtab
+        assert symtab is not None
+        names = {entry["name"] for entry in json.loads(symtab.to_json_str())}
+        assert names == {"Job.Name", "Job.EnvNames"}
+        assert job.job_environments[0].resolved_symtab is not None
+
+
+class TestAttributeValuesExpression:
+    def test_the_list_expression_form_decodes(self) -> None:
+        template = copy.deepcopy(_JOB_TEMPLATE)
+        template["steps"] = [
+            {
+                "name": "S",
+                "hostRequirements": {
+                    "attributes": [{"name": "attr.worker.os.family", "anyOf": "{{ ['linux'] }}"}]
+                },
+                "script": _ON_RUN,
+            }
+        ]
+        [attr] = _job_template(template).steps[0].host_requirements.attributes
+        assert isinstance(attr.any_of, FormatString)
+        assert attr.any_of.raw() == "{{ ['linux'] }}"
+        assert attr.all_of is None
+
+    def test_either_form_constructs_and_pickles(self) -> None:
+        fs = FormatString("{{ ['a'] }}")
+        expr = TemplateAttributeRequirement(name=FormatString("attr.x"), any_of=fs)
+        listed = TemplateAttributeRequirement(
+            name=FormatString("attr.x"), all_of=[FormatString("a")]
+        )
+        assert isinstance(pickle.loads(pickle.dumps(expr)).any_of, FormatString)
+        assert [v.raw() for v in pickle.loads(pickle.dumps(listed)).all_of] == ["a"]
+
+    def test_another_type_is_refused(self) -> None:
+        with pytest.raises(TypeError) as excinfo:
+            TemplateAttributeRequirement(name=FormatString("attr.x"), any_of=[1])  # type: ignore[list-item]
+        assert str(excinfo.value) == (
+            "any_of and all_of must each be a list of FormatString, or one FormatString for "
+            "the <ListExpressionString> form, got list containing int"
+        )

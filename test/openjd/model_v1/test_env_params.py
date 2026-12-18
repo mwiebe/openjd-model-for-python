@@ -3,14 +3,13 @@
 
 """The ``ENV_PARAMS`` template fields (RFC 0010, openjd-rs#641).
 
-openjd-model 0.18.0 decodes the new Environment fields
+openjd-model decodes the new Environment fields
 (``envParameterDefinitions``, ``activation``, ``hostRequirements``,
 ``enableIf``, ``exclusiveGroup``) and the new ``<StepDependency>`` forms
 (``step:``, ``environment:`` with ``required``, ``enableIf`` and
-``parameters``). It marks the extension unstable: decoding accepts a
-template that lists ``ENV_PARAMS`` only with
-``CallerLimits(accept_unreleased_env_params=True)``, and job creation does
-not act on the fields yet.
+``parameters``). Decoding accepts a template that lists ``ENV_PARAMS``
+when ``supported_extensions`` names it. What job creation does with the
+fields is tested in ``test_env_params_job.py``.
 """
 
 from __future__ import annotations
@@ -46,7 +45,6 @@ from openjd.model._v1.template import (
 from openjd.model._v1.types import JobParameterType, ModelExtension
 
 _EXTS = ["EXPR", "ENV_PARAMS"]
-_OPT_IN = CallerLimits(accept_unreleased_env_params=True)
 
 _ENV: dict[str, Any] = {
     "name": "Lic",
@@ -75,7 +73,7 @@ _TEMPLATE: dict[str, Any] = {
             "dependencies": [
                 {
                     "environment": "Lic",
-                    "required": False,
+                    "required": True,
                     "enableIf": True,
                     "parameters": {"Seats": "{{Param.Seats}}", "Mode": "slow"},
                 },
@@ -88,37 +86,51 @@ _TEMPLATE: dict[str, Any] = {
 
 
 def _decode(template: dict[str, Any] = _TEMPLATE, **kwargs: Any) -> Any:
-    kwargs.setdefault("caller_limits", _OPT_IN)
     return decode_job_template(template=template, supported_extensions=_EXTS, **kwargs)
 
 
-class TestOptIn:
-    def test_without_the_opt_in_env_params_is_an_unsupported_extension(self) -> None:
+class TestSupportedExtension:
+    def test_the_allowlist_must_name_env_params(self) -> None:
         with pytest.raises(ModelValidationError) as excinfo:
-            decode_job_template(template=_TEMPLATE, supported_extensions=_EXTS)
+            decode_job_template(template=_TEMPLATE, supported_extensions=["EXPR"])
         assert str(excinfo.value) == (
             "1 validation error for JobTemplate\n"
             "extensions:\n\tUnsupported extension names: ENV_PARAMS"
         )
 
-    def test_the_opt_in_still_needs_the_allowlist(self) -> None:
-        with pytest.raises(ModelValidationError, match="Unsupported extension names: ENV_PARAMS"):
-            decode_job_template(
-                template=_TEMPLATE, supported_extensions=["EXPR"], caller_limits=_OPT_IN
-            )
+    def test_without_an_allowlist_env_params_is_unsupported(self) -> None:
+        with pytest.raises(ModelValidationError) as excinfo:
+            decode_job_template(template=_TEMPLATE)
+        assert str(excinfo.value) == (
+            "1 validation error for JobTemplate\n"
+            "extensions:\n\tUnsupported extension names: ENV_PARAMS, EXPR"
+        )
 
-    def test_with_the_opt_in_the_profile_lists_env_params(self) -> None:
+    def test_the_profile_lists_env_params(self) -> None:
         jt = _decode()
         assert jt.profile.has_extension(ModelExtension.ENV_PARAMS)
         assert jt.profile.has_extension(ModelExtension.EXPR)
+
+    def test_every_extension_is_an_allowlist_that_names_env_params(self) -> None:
+        names = [e.as_str() for e in ModelExtension.all()]
+        assert "ENV_PARAMS" in names
+        assert _decode().profile.has_extension(ModelExtension.ENV_PARAMS)
+        jt = decode_job_template(template=_TEMPLATE, supported_extensions=names)
+        assert jt.profile.has_extension(ModelExtension.ENV_PARAMS)
+
+    def test_caller_limits_has_no_opt_in(self) -> None:
+        with pytest.raises(TypeError) as excinfo:
+            CallerLimits(accept_unreleased_env_params=True)  # type: ignore[call-arg]
+        assert str(excinfo.value) == (
+            "CallerLimits.__new__() got an unexpected keyword argument "
+            "'accept_unreleased_env_params'"
+        )
 
     def test_a_field_without_env_params_is_rejected(self) -> None:
         template = copy.deepcopy(_TEMPLATE)
         template["extensions"] = ["EXPR"]
         with pytest.raises(ModelValidationError) as excinfo:
-            decode_job_template(
-                template=template, supported_extensions=["EXPR"], caller_limits=_OPT_IN
-            )
+            decode_job_template(template=template, supported_extensions=["EXPR"])
         message = str(excinfo.value)
         assert "jobEnvironments[0] -> activation" in message
         assert "steps[1] -> dependencies[0]" in message
@@ -243,24 +255,29 @@ class TestEnvironmentFields:
         assert env.enable_if is None
         assert env.exclusive_group is None
 
-    def test_a_present_null_enable_if_is_exprfield_none(self) -> None:
+    def test_a_present_null_enable_if_is_rejected(self) -> None:
+        # ``enableIf`` is a ``bool`` expression field, which takes no
+        # ``null`` (Template Schemas §7.6); ``ExprField(None)`` itself is
+        # still the null form.
+        assert ExprField(None).kind == "null"
         et = {
             "specificationVersion": "environment-2023-09",
             "extensions": _EXTS,
             "environment": {"name": "E", "enableIf": None, "variables": {"A": "b"}},
         }
-        tpl = decode_environment_template(
-            template=et, supported_extensions=_EXTS, caller_limits=_OPT_IN
+        with pytest.raises(ModelValidationError) as excinfo:
+            decode_environment_template(template=et, supported_extensions=_EXTS)
+        assert str(excinfo.value) == (
+            "1 validation error for EnvironmentTemplate\n"
+            "environment -> enableIf:\n"
+            "\tmust not be null: an expression field of type bool takes a boolean scalar "
+            "or a string holding one expression (Template Schemas §7.6)."
         )
-        enable_if = tpl.environment.enable_if
-        assert enable_if == ExprField(None)
-        assert enable_if is not None and enable_if.kind == "null"
-        assert tpl.profile.has_extension(ModelExtension.ENV_PARAMS)
 
-    def test_job_creation_does_not_read_the_fields(self) -> None:
+    def test_job_creation_keeps_only_the_step_entries_as_dependencies(self) -> None:
         job = create_job(job_template=_decode(), job_parameter_values={})
         # The job-time step dependency keeps the Step entries only; the
-        # `environment:` entry is not acted on by openjd-model 0.18.0.
+        # `environment:` entry decides the Step's Environments instead.
         assert [(s.name, s.dependencies) for s in job.steps][0] == ("A", None)
         deps = job.steps[1].dependencies
         assert deps is not None and [d.depends_on for d in deps] == ["A"]
@@ -271,7 +288,7 @@ class TestStepDependency:
         dep, step_dep = _decode().steps[1].dependencies
         assert dep.environment == dep.environment_name() == "Lic"
         assert dep.depends_on is None and dep.step is None and dep.step_name() is None
-        assert dep.required is False and dep.is_required() is False
+        assert dep.required is True and dep.is_required() is True
         assert dep.enable_if == ExprField(True)
         params = dep.parameters
         assert list(params) == ["Mode", "Seats"]  # byte-wise key order
@@ -413,10 +430,17 @@ class TestExprField:
             "extensions": _EXTS,
             "environment": {"name": "E", "enableIf": value, "variables": {"A": "b"}},
         }
-        tpl = decode_environment_template(
-            template=et, supported_extensions=_EXTS, caller_limits=_OPT_IN
+        # Decoding reads the same float, which a ``bool`` field refuses.
+        with pytest.raises(ModelValidationError) as excinfo:
+            decode_environment_template(template=et, supported_extensions=_EXTS)
+        assert str(excinfo.value) == (
+            "1 validation error for EnvironmentTemplate\n"
+            "environment -> enableIf:\n"
+            f"\tthe float scalar {repr(float(value)).replace('e+', 'e')} does not fit "
+            "type bool: an expression "
+            "field of type bool takes a boolean scalar or a string holding one expression "
+            "(Template Schemas §7.6)."
         )
-        assert tpl.environment.enable_if == ExprField(value)
 
     def test_an_int_subclass_cannot_make_a_non_finite_float(self) -> None:
         """An int outside the i64 and u64 ranges is read as a float with
@@ -553,7 +577,7 @@ class TestTemplateEnvironmentConstructor:
 
 class TestMaxStepEnvironmentEntries:
     def test_cap_is_checked_at_decode(self) -> None:
-        limits = CallerLimits(accept_unreleased_env_params=True, max_step_environment_entries=0)
+        limits = CallerLimits(max_step_environment_entries=0)
         with pytest.raises(ModelValidationError) as excinfo:
             _decode(caller_limits=limits)
         assert str(excinfo.value) == (
@@ -563,5 +587,5 @@ class TestMaxStepEnvironmentEntries:
         )
 
     def test_step_entries_do_not_count(self) -> None:
-        limits = CallerLimits(accept_unreleased_env_params=True, max_step_environment_entries=1)
+        limits = CallerLimits(max_step_environment_entries=1)
         _decode(caller_limits=limits)

@@ -43,6 +43,9 @@ from openjd._openjd_rs import (
     decode_environment_template_str,
     # Job creation
     create_job,
+    # ENV_PARAMS: check a Job Template against attached Environment Templates
+    check_environment_templates,
+    known_environment_statuses,
     preprocess_job_parameters,
     merge_job_parameter_definitions,
     evaluate_let_bindings,
@@ -98,12 +101,14 @@ __all__ = (
     "template",
     "types",
     # Decode + create entry points
+    "check_environment_templates",
     "create_job",
     "decode_environment_template",
     "decode_environment_template_str",
     "decode_job_template",
     "decode_job_template_str",
     "evaluate_let_bindings",
+    "known_environment_statuses",
     "merge_job_parameter_definitions",
     "preprocess_job_parameters",
     # Capability validation

@@ -325,6 +325,34 @@ job.steps[0].name                 # "Render"
 str(job.steps[0].script.actions.onRun.command)  # "render"
 ```
 
+`environment_templates` are the Environment Templates the scheduler attaches
+to the submission, in the order its Sessions enter them, before the Job
+Template's `jobEnvironments` (Template Schemas §3.2.1). The argument takes the same
+items in `create_job`, `preprocess_job_parameters`,
+`merge_job_parameter_definitions`, `check_environment_templates` and
+`known_environment_statuses` (openjd-model 0.19.0, openjd-rs#681): an `EnvironmentTemplate`, or an
+`(EnvironmentTemplate, label)` tuple. A `label` (`str` or `None`), typically
+the file the template was read from, names the document in messages and in
+`Document`, in place of `EnvironmentTemplate[i]`, so an error path reads
+`conda.yaml -> environment -> ...`. A label that cannot name its document
+unambiguously (empty, over 1024 bytes, not printable, `JobTemplate`, another
+attachment's label or positional name, and the other rules of
+openjd-model's `AttachedEnvironmentTemplate`) raises `DecodeValidationError`
+before any other check: `The label of attached Environment Template 0 is
+'JobTemplate', the name of the Job Template in error paths.` Any other item
+raises `TypeError`: `each environment_templates item must be an
+EnvironmentTemplate or an (EnvironmentTemplate, label) tuple, got str`.
+
+`create_job` attaches them (openjd-model 0.19.0, openjd-rs#680): the Job's
+`job_environments` start with the attached Environments, and
+`job_environment_documents` names each entry's document. With `ENV_PARAMS`,
+job creation decides each Step's Environments and computes the values it
+enters them with (see "ENV_PARAMS at job creation" below). An error in an
+attached document is a `ModelValidationError` for `Submission`, with paths
+starting with the document's name. Before, `create_job` read the
+Environment Templates only for their Job Parameter definitions. v0 does the
+same as before and has no labels.
+
 #### `preprocess_job_parameters`
 
 Validate and coerce job parameter values. Accepts `str` or `pathlib.Path`
@@ -413,9 +441,9 @@ following keys:
 * ``name`` (``str``) — the parameter name.
 * ``type`` (``str``) — the parameter's spec-form type name
   (``"INT"``, ``"PATH"``, ``"STRING"``, …).
-* ``source`` (``str``) — the name of the template the
-  definition came from (the job template's name, or the name of
-  the environment template that contributed the definition).
+* ``source`` (``str``) — the document the definition came from:
+  ``"JobTemplate"``, or the attachment's label, else
+  ``"EnvironmentTemplate[i]"``.
 * ``default`` (present only if the source template provided a
   default) — the default value, in its native Python type
   (``int`` / ``float`` / ``str`` / ``list`` / …) per the
@@ -448,6 +476,47 @@ struct with ``source`` / ``name`` / ``param_type`` / ``default`` /
 that struct into the dict above and additionally recovers
 ``description`` by walking the same template sources the merge
 walked (the upstream struct does not carry a description field).
+
+#### `check_environment_templates`
+
+Check a Job Template against the Environment Templates a scheduler would
+attach to its submission, before any Job Parameter value is known (Template
+Schemas §3.2, last paragraph). It makes `create_job`'s checks with what is
+known then (`Job.EnvNames`, `Step.Name` and the Step `let` bindings of them).
+
+```python
+from openjd.model._v1 import check_environment_templates
+
+warnings = check_environment_templates(
+    job_template=template,
+    environment_templates=[(conda, "conda.yaml")],  # optional
+    validation_context=None,  # defaults to the Job Template's own
+)
+# list[str], each "<path>: <message>"
+```
+
+It returns the warnings: an attached Environment that no `environment:`
+entry can reach because a `jobEnvironments` or `stepEnvironments` entry has
+its name (§3.2.1 items 4 and 5), and an enabled `required: false` entry that
+names no Environment (§3.2.1 item 2), for example `steps[1] ->
+dependencies[0] -> environment: names Environment 'Conda', which is not a
+jobEnvironments entry of the Job Template, and no Environment Template is
+attached. The entry has 'required: false', so it has no effect (Template
+Schemas §3.2.1 item 2).` It raises `ModelValidationError` for a submission
+`create_job` rejects for every Job Parameter value, and
+`DecodeValidationError` for a label. A submission that passes can still be
+rejected by `create_job`, for a value or an `enableIf` known only then. v0
+has no counterpart.
+
+#### `known_environment_statuses`
+
+What `check_environment_templates` knows of each Step's Environments: for
+each Step of the Job Template, index for index, a `StepEnvironmentStatuses`
+listing every Environment the Step may consider, with its status where that
+is certain and `EnvironmentStatus.NOT_KNOWN` where it depends on a value
+known only at job creation. It takes the same arguments and raises nothing,
+not even for a label; call `check_environment_templates` for the errors. v0
+has no counterpart.
 
 #### `evaluate_let_bindings`
 
@@ -666,7 +735,18 @@ job.steps                   # list[Step]
 job.parameters              # dict[str, JobParameter]
 job.job_environments        # Optional[list[Environment]]
 job.jobEnvironments         # same (camelCase alias)
+# ENV_PARAMS:
+job.job_environment_documents       # Optional[list[Document]], index for index
+job.entered_job_environments(step)  # list[EnvironmentRef]
 ```
+
+`job_environment_documents` names the document of each `job_environments`
+entry: `Document.environment_template(i, label)` for an attached
+Environment, `Document.job_template()` for the Job Template's own. It is
+`None` when no Environment Template is attached. `entered_job_environments`
+lists the Job Environments `step` enters, in `job_environments` order; when
+`step.environment_statuses` is `None` that is every one. The Step's own
+`step_environments` are entered after them and are not listed.
 
 `job.parameters` lists the parameters of the job template in definition order,
 then the other entries, from environment templates, in byte-wise name order
@@ -689,7 +769,18 @@ step.dependencies           # Optional[list[StepDependency]]
 step.host_requirements      # Optional[HostRequirements] (alias: hostRequirements)
 step.resolvedBindings       # Optional[list[str]] — let binding strings
 step.resolved_symtab        # Optional[SymbolTable] — resolved at step scope
+# ENV_PARAMS:
+step.environment_parameters         # Optional[list[EnvironmentParameterValues]]
+step.environment_statuses           # Optional[StepEnvironmentStatuses]
+step.discarded_host_requirements    # list[DiscardedHostRequirement]
+step.environment_parameters_for(environment, *, document=None)  # Optional[EnvironmentParameterValues]
+step.enters_job_environment(environment, *, document=None)      # bool
+step.enters_same_job_environments(other)                         # bool
+step.environment_parameters_equal(other)                         # bool
 ```
+
+`document` defaults to `Document.job_template()`. See "ENV_PARAMS at job
+creation" below.
 
 `Step` defines `__eq__` and `__hash__` by **name only** — two
 ``Step`` instances with the same ``name`` compare equal and hash
@@ -733,7 +824,12 @@ env.name                    # "PythonVenv"
 env.description             # Optional[str]
 env.script                  # Optional[EnvironmentScript]
 env.variables               # Optional[dict[str, str]]
+env.resolved_symtab         # Optional[SerializedSymbolTable]
 ```
+
+`resolved_symtab` is the Environment's own table from job creation
+(`Job.Name`, and with ENV_PARAMS `Job.EnvNames`), holding the symbols it
+references; pass it as `resolved_symtab` to `Session.enter_environment`.
 
 ### `EnvironmentScript` / `EnvironmentActions`
 
@@ -917,6 +1013,86 @@ The classes are exposed under ``openjd.model._v1.job``. Use
 ``isinstance(hr, openjd.model._v1.job.HostRequirements)`` to
 discriminate from the template-time class of the same short name.
 
+### ENV_PARAMS at job creation
+
+With `ENV_PARAMS` in the Job Template or an attached Environment Template,
+`create_job` decides which Environments each Step's Sessions enter and
+computes the values each Step enters them with (Template Schemas §3.2.2,
+§7.4.1). The types below are in `openjd.model._v1.job`. All of them are
+frozen, compare by value, and except `EnvironmentParameterValues` and
+`DiscardedHostRequirement` hash.
+
+```python
+step.environment_statuses       # Optional[StepEnvironmentStatuses]
+statuses.environments           # list[StepEnvironmentStatus], in the Job's Environment order
+statuses.optional_entries_not_found  # list[OptionalEntryNotFound]
+
+row = statuses.environments[0]
+row.document                    # Document
+row.environment                 # str, the Environment's name
+row.scope                       # EnvironmentScope: ATTACHED, JOB or STEP
+row.status                      # EnvironmentStatus
+row.exclusive_group             # Optional[str]
+row.superseded_by               # Optional[SupersedingEnvironment] (document, environment, scope)
+
+missing = statuses.optional_entries_not_found[0]
+missing.step_template_dependency_index  # int, index into the Step template's dependencies
+missing.environment             # str
+```
+
+`environment_statuses` is `None` when no document of the Job lists
+`ENV_PARAMS`; every Environment then behaves as `ALWAYS`, and the Step's
+Sessions enter every one. `EnvironmentStatus` is `ENTERED`, `DECLINED` (a
+`BY_DEFAULT` Environment a disabled `environment:` entry declines), `DISABLED`
+(its own `enableIf` is false for the Step), `SUPERSEDED` (an earlier member of
+its `exclusiveGroup` stays), `NOT_KNOWN` (only from
+`known_environment_statuses`) or `UNRECOGNIZED` (a status a later version
+wrote; not entered). For a row whose `scope` is not `STEP`, only `ENTERED`
+is entered.
+
+`Document` names the document that declares something: `Document.job_template()`
+or `Document.environment_template(index, label=None)`, with `is_job_template`,
+`index` and `label`. `str(document)` is the name error paths use
+(`JobTemplate`, the label, else `EnvironmentTemplate[i]`). `EnvironmentRef(*,
+document, environment)` names one Environment of the Job; Environment names
+are unique within a document, not across documents, so a consumer keys an
+Environment on both. Both pickle.
+
+`EnvironmentParameterValues` is one entry of `step.environment_parameters`:
+
+```python
+values = step.environment_parameters_for("Lic")   # document defaults to the Job Template
+values.document                 # Document
+values.environment              # str
+values.values                   # SerializedSymbolTable, one entry per parameter
+values.values_equal(other)      # Template Schemas §3.2.2 equality of the values
+values.to_json_str()            # {"document": {"kind": "JobTemplate"}, "environment": ..., "values": [...]}
+EnvironmentParameterValues.from_json_str(text)
+EnvironmentParameterValues(*, environment, values, document=None)
+```
+
+Each entry of `values` has the parameter's own expression type (`int`,
+`path`, `list[string]`, ...). A PATH value is unmapped, a FLOAT keeps the
+text it was written with (`"1.50"`), and a RANGE_EXPR value is its canonical
+form. Pass it to `Session.enter_environment(parameters=...)`, which binds the
+values as `Env.Param.<name>` (path-mapped) and `Env.RawParam.<name>`. It
+pickles through its JSON form; `from_json_str` raises `ValueError` for text
+it cannot read.
+
+`step.enters_same_job_environments(other)` and
+`step.environment_parameters_equal(other)` are the two tests a scheduler
+uses before it runs Tasks of two Steps in one Session without exiting and
+entering the Job Environments between them. The values compare by type and
+string form, so a FLOAT `1.50` is not `1.5`.
+
+`step.discarded_host_requirements` lists the host requirements that resolved
+to nothing for the Step and were discarded (Template Schemas §3.3), each a
+`DiscardedHostRequirement` with `environment` (`Optional[EnvironmentRef]`,
+`None` for the Step's own), `kind` (`HostRequirementKind.AMOUNT` or
+`ATTRIBUTE`) and `name`.
+
+v0 has none of these: its `Job` and `Step` have no ENV_PARAMS fields.
+
 ## Template Types (from Rust, opaque)
 
 Templates are produced by `decode_*` functions and passed to `create_job`.
@@ -1089,9 +1265,17 @@ amt.max                         # Optional[FormatString]
 
 attr = hr.attributes[0]
 attr.name                       # FormatString — raw, may hold expressions
-attr.any_of                     # Optional[list[FormatString]] (alias: anyOf)
-attr.all_of                     # Optional[list[FormatString]] (alias: allOf)
+attr.any_of                     # Optional[list[FormatString] | FormatString] (alias: anyOf)
+attr.all_of                     # Optional[list[FormatString] | FormatString] (alias: allOf)
 ```
+
+With ENV_PARAMS, `anyOf` and `allOf` may each be one `{{ }}` expression in
+place of the list (the `<ListExpressionString>` form, Template Schemas
+§3.3.2), which the getter returns as one `FormatString` (openjd-model
+0.19.0, openjd-rs#653). `TemplateAttributeRequirement(any_of=..., all_of=...)`
+takes either form and raises `TypeError` for anything else: `any_of and
+all_of must each be a list of FormatString, or one FormatString for the
+<ListExpressionString> form, got list containing int`.
 
 `name` is `@fmtstring` (§3.3.1, §3.3.2): `"{{Param.FleetAttribute}}"` is a
 valid template-time name, and the §3.3.1.1 / §3.3.2.1 capability-name
@@ -1161,34 +1345,39 @@ The getter returns a new `dict` with keys in byte-wise order, since the crate
 keeps the map sorted. A `StepDependency` pickles with every field.
 
 The job-time `openjd.model._v1.job.StepDependency` is unchanged: `create_job`
-keeps the `dependsOn` and `step` entries, as `depends_on`, and drops the
-`environment:` entries, which openjd-model 0.18.0 does not act on.
+keeps the `dependsOn` and `step` entries, as `depends_on`. The
+`environment:` entries decide the Step's Environments instead
+(`Step.environment_statuses`).
 
-### ENV_PARAMS (unstable)
+### ENV_PARAMS
 
-openjd-model 0.18.0 decodes the RFC 0010 `ENV_PARAMS` fields (openjd-rs#641)
-and marks the extension unstable: support is not complete, job creation does
-not read the fields, and the names below may change in any release.
+The v1 model supports the RFC 0010 `ENV_PARAMS` extension (openjd-model
+0.19.0, openjd-rs#684). Decoding accepts a template that lists it when
+`supported_extensions` names `"ENV_PARAMS"`, as for any other extension;
+otherwise it reports `extensions: Unsupported extension names: ENV_PARAMS`.
+A document that lists `ENV_PARAMS` must also list `EXPR`. A field used
+without `ENV_PARAMS` is rejected at its path. Template validation checks
+the counts, names and constraints of `envParameterDefinitions`, the forms
+of each `<StepDependency>`, and the types of expression fields, so a `null`
+`enableIf` or one that is not a `bool` is rejected (Template Schemas §7.6).
 
-Decoding accepts a template that lists `ENV_PARAMS` only when the caller
-passes `CallerLimits(accept_unreleased_env_params=True)` **and** lists
-`"ENV_PARAMS"` in `supported_extensions`. Without the opt-in, decoding reports
-`extensions: Unsupported extension names: ENV_PARAMS`, as for an unknown name.
-A document that lists `ENV_PARAMS` must also list `EXPR`. A field used without
-`ENV_PARAMS` is rejected at its path. Template validation checks the counts,
-names and constraints of `envParameterDefinitions` and the forms of each
-`<StepDependency>`. It does not type-check or evaluate an expression field's
-value or a parameter value, but decoding refuses a parameter value containing
-`{{` that does not parse as a format string.
+The v0 (pure-Python) model does not support `ENV_PARAMS`: it is not an
+`ExtensionName`, so decoding a template that lists it raises
+`DecodeValidationError` (`extensions: Unsupported extension names:
+ENV_PARAMS`) even when `supported_extensions` names it.
+
+Before openjd-model 0.19.0, decoding accepted `ENV_PARAMS` only with
+`CallerLimits(accept_unreleased_env_params=True)`, and `create_job` did not
+read the fields. That keyword is gone, and passing it raises `TypeError`.
 
 ```python
-from openjd.model._v1 import CallerLimits, decode_job_template
+from openjd.model._v1 import decode_job_template
 from openjd.model._v1.template import EnvironmentActivation, ExprField
+from openjd.model._v1.types import ModelExtension
 
 template = decode_job_template(
     template={...},
     supported_extensions=["EXPR", "ENV_PARAMS"],
-    caller_limits=CallerLimits(accept_unreleased_env_params=True),
 )
 template.profile.has_extension(ModelExtension.ENV_PARAMS)  # True
 ```
@@ -1241,11 +1430,9 @@ pickles, as every `Job*ParameterDefinition` does, through its template form:
 the `dict` it decodes from, with a number written as a string (a FLOAT
 `default` of `"1.50"`) kept as that string.
 
-`ModelExtension.ENV_PARAMS` names the extension. `ModelExtension.from_str` and
-`ModelProfile.from_strings` do not parse `"ENV_PARAMS"`, as openjd-model's
-`FromStr` does not, so an allowlist built from names cannot enable it by
-accident. A decoded template that lists it has it in `template.profile`, and
-`ModelProfile(extensions=[ModelExtension.ENV_PARAMS, ...])` builds one.
+`ModelExtension.ENV_PARAMS` names the extension, and `ModelExtension.from_str`
+and `ModelProfile.from_strings` parse `"ENV_PARAMS"` (before openjd-model
+0.19.0 they did not). `ModelExtension.all()` includes it.
 
 ### `SimpleAction` (FEATURE_BUNDLE_1)
 
@@ -1740,7 +1927,6 @@ expr_profile = profile.to_expr_profile(HostContext.unresolved())
 | `max_eval_memory_bytes` | memory per expression evaluation (default 100 MB) | decode, `create_job`, session |
 | `max_eval_operations` | operations per expression evaluation (default 10 million) | decode, `create_job`, session |
 | `max_step_environment_entries` | `environment:` entries (ENV_PARAMS) in one step's `dependencies`, counted as written | decode |
-| `accept_unreleased_env_params` | not a limit: `bool`, default `False`; accept a template that lists `ENV_PARAMS` (unstable) | decode |
 
 `max_step_environment_entries` counts every entry with an `environment` key,
 disabled and `required: false` ones included; `dependsOn` and `step` entries do
@@ -1775,7 +1961,12 @@ through this process.
 | `FEATURE_BUNDLE_1` | `"FEATURE_BUNDLE_1"` | RFC 0004 |
 | `EXPR` | `"EXPR"` | RFC 0005 |
 | `WRAP_ACTIONS` | `"WRAP_ACTIONS"` | RFC 0008 |
-| `ENV_PARAMS` | `"ENV_PARAMS"` | RFC 0010, unstable; `from_str` does not parse it (see "ENV_PARAMS" above) |
+| `ENV_PARAMS` | `"ENV_PARAMS"` | RFC 0010; not supported by v0 (see "ENV_PARAMS" above) |
+
+`ModelExtension.all()` returns every member, in openjd-model's order
+(`ModelExtension::ALL`); pass their names as `supported_extensions` to accept
+every extension. v0's `OpenJDModel_v2023_09.supported_extension_names()` is
+the same set without `ENV_PARAMS`.
 
 ## Names removed from v0
 

@@ -243,13 +243,19 @@ def test_a_standalone_environment_entered_without_a_table_uses_the_job_parameter
         session.cleanup()
 
 
-def test_an_environment_template_wrap_hook_sees_its_own_parameters(tmp_path: Path) -> None:
+@pytest.mark.parametrize("from_create_job", [True, False])
+def test_an_environment_template_wrap_hook_sees_its_own_parameters(
+    tmp_path: Path, from_create_job: bool
+) -> None:
     """A wrap hook reads its own ``Param.*`` from the wrap Environment's table.
     Since openjd-rs#632 a Job Environment from ``create_job`` is entered with
     its own filtered table, so a wrap Environment with no table of its own
     lost ``Param.Prefix`` and the enter failed with ``Undefined variable:
     'Param.Prefix'``. ``create_environment(..., job_parameter_values=...)``
-    gives the wrap Environment the table ``openjd run`` gives it."""
+    gives the wrap Environment the table ``openjd run`` gives it. Since
+    openjd-model 0.19.0 (openjd-rs#680) ``create_job`` attaches the
+    Environment Template, so ``job.job_environments`` starts with the wrap
+    Environment, which has a table of its own."""
     out = tmp_path / "out.txt"
     env_template = decode_environment_template(
         supported_extensions=["WRAP_ACTIONS", "EXPR"],
@@ -292,12 +298,17 @@ def test_an_environment_template_wrap_hook_sees_its_own_parameters(tmp_path: Pat
         environment_templates=[env_template],
     )
     assert job.job_environments is not None
-    wrap = create_environment(env_template, job_parameter_values=values)
+    assert [e.name for e in job.job_environments] == ["Wrap", "Inner"]
+    wrap = (
+        job.job_environments[0]
+        if from_create_job
+        else create_environment(env_template, job_parameter_values=values)
+    )
     session = Session(
         session_id="s", job_parameter_values=values, session_root_directory=str(tmp_path)
     )
     try:
-        for environment in (wrap, job.job_environments[0]):
+        for environment in (wrap, job.job_environments[1]):
             session.enter_environment(environment=environment)
             _settle(session)
             _assert_succeeded(session)
