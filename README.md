@@ -56,7 +56,7 @@ The pure-Python model (`openjd.model`, also `openjd.model.v0`) supports every
 template that lists `ENV_PARAMS` fails to decode with `Unsupported extension
 names: ENV_PARAMS`, even when `supported_extensions` names it. The Rust-backed
 `openjd.model._v1` supports all of them, `ENV_PARAMS` included;
-`openjd.model._v1.types.ModelExtension.all()` lists them.
+`openjd.model._v1.types.ModelExtension.ALL` lists them.
 
 ```python
 from openjd.model import DocumentType, decode_job_template, document_string_to_object

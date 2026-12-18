@@ -396,3 +396,20 @@ class TestPyClassModules:
             "EXPECTED_EXCEPTION_MODULES (exceptions). Each class is one or "
             "the other:\n  " + "\n  ".join(sorted(overlap))
         )
+
+
+@pytest.mark.parametrize(
+    "name, submodule",
+    [("AttachedEnvironmentTemplate", "template"), ("SubmissionWarning", "job")],
+)
+def test_attachment_types_are_also_at_the_top_level(name: str, submodule: str) -> None:
+    """openjd-model exports both at its crate root, next to the functions that
+    take and return them, so ``openjd.model._v1`` re-exports them as well."""
+    import importlib
+
+    import openjd.model._v1 as v1
+
+    assert name in v1.__all__
+    assert getattr(v1, name) is getattr(
+        importlib.import_module(f"openjd.model._v1.{submodule}"), name
+    )

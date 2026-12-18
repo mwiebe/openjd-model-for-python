@@ -91,7 +91,7 @@ impl PyJob {
     }
 
     /// ENV_PARAMS: the document that declares each ``job_environments``
-    /// entry, index for index: ``Document.environment_template(i, label)``
+    /// entry, index for index: ``Document.environment_template(index=i, label=label)``
     /// for an Environment Template attached to the submission, whose
     /// Environments come first, and ``Document.job_template()`` for the Job
     /// Template's own. ``None`` when no Environment Template is attached.
@@ -266,28 +266,29 @@ impl PyStep {
     }
 
     /// ENV_PARAMS: whether this Step's Sessions enter the Job Environment
-    /// ``environment`` declared by ``document`` (default: the Job Template).
-    /// True whatever the name when ``environment_statuses`` is ``None``,
-    /// since a Step then enters every Environment of the Job.
-    #[pyo3(signature = (environment, *, document=None))]
-    fn enters_job_environment(&self, environment: &str, document: Option<&PyDocument>) -> bool {
-        let document = document.map(|d| d.inner.clone()).unwrap_or_default();
-        self.inner.enters_job_environment(&document, environment)
+    /// ``environment`` declared by ``document``. Both are required, because an
+    /// Environment name is unique only within its document. True whatever the
+    /// name when ``environment_statuses`` is ``None``, since a Step then enters
+    /// every Environment of the Job.
+    #[pyo3(signature = (*, document, environment))]
+    fn enters_job_environment(&self, document: &PyDocument, environment: &str) -> bool {
+        self.inner
+            .enters_job_environment(&document.inner, environment)
     }
 
     /// ENV_PARAMS: this Step's ``environment_parameters`` entry for the
-    /// Environment ``environment`` declared by ``document`` (default: the Job
-    /// Template), or ``None`` when its Sessions do not enter that Environment
-    /// or it declares no parameters.
-    #[pyo3(signature = (environment, *, document=None))]
+    /// Environment ``environment`` declared by ``document``, or ``None`` when
+    /// its Sessions do not enter that Environment or it declares no
+    /// parameters. Both are required, because an Environment name is unique
+    /// only within its document.
+    #[pyo3(signature = (*, document, environment))]
     fn environment_parameters_for(
         &self,
+        document: &PyDocument,
         environment: &str,
-        document: Option<&PyDocument>,
     ) -> Option<PyEnvironmentParameterValues> {
-        let document = document.map(|d| d.inner.clone()).unwrap_or_default();
         self.inner
-            .environment_parameters_for(&document, environment)
+            .environment_parameters_for(&document.inner, environment)
             .map(|v| PyEnvironmentParameterValues { inner: v.clone() })
     }
 

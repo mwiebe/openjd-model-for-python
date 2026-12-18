@@ -703,6 +703,7 @@ impl PySession {
     /// or was entered without values. Like ``environments_entered``, it is
     /// refreshed when an action ends, so it is ``None`` while the
     /// Environment's ``onEnter`` runs.
+    #[pyo3(signature = (*, identifier))]
     fn environment_parameters(&self, identifier: &str) -> Option<PyEnvironmentParameterValues> {
         lock_recover(&self.snapshot)
             .environment_parameters
@@ -761,17 +762,28 @@ impl PySession {
     /// identifier once the onEnter action is running.
     ///
     /// ENV_PARAMS: `parameters` is the Step's `environment_parameters`
-    /// entry for this Environment (`Step.environment_parameters_for`). Its
-    /// values are bound as `Env.Param.<name>` (a PATH value path-mapped)
-    /// and `Env.RawParam.<name>` for this Environment's variables, actions
-    /// and embedded files, and are kept until it is exited.
+    /// entry for this Environment (`Step.environment_parameters_for`), or
+    /// `None`, which binds no Environment parameter symbols. Its values are
+    /// bound as `Env.Param.<name>` (PATH values and LIST[PATH] elements
+    /// path-mapped) and `Env.RawParam.<name>` (unmapped) for this
+    /// Environment's variables, actions, embedded files and wrap hooks, and
+    /// are kept until it is exited. The values are not checked against the
+    /// Environment's parameter definitions.
     ///
-    /// Raises `SessionError` if the session isn't `READY`, if
-    /// `identifier` is already entered, if a second environment with a
-    /// wrap hook is entered, or if `parameters` is for a different
-    /// Environment (only the name is checked). A failure after that,
-    /// such as an environment variable that doesn't resolve, fails the
-    /// action; the environment still counts as entered and must be exited.
+    /// Raises `SessionError`, before anything is recorded, if the session
+    /// isn't `READY`, if `identifier` is already entered, if a second
+    /// environment with a wrap hook is entered, if `parameters.environment`
+    /// is not the Environment's name, if `parameters.values` is not one
+    /// entry per bare parameter name of an Environment parameter type, or
+    /// if a PATH value or LIST[PATH] element is longer than path mapping's
+    /// limit. A failure after that, such as an environment variable that
+    /// doesn't resolve, fails the action; the environment still counts as
+    /// entered and must be exited.
+    ///
+    /// This one method covers openjd-sessions' `enter_environment` and
+    /// `enter_environment_with_output`: it returns once the action is running,
+    /// and the action's output reaches Python through `logging` and
+    /// `action_status`.
     ///
     /// Waits for the action thread, which logs through Python's `logging`,
     /// so don't call it while holding a lock that a logging handler takes.

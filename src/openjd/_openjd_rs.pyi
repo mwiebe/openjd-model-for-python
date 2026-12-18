@@ -298,7 +298,7 @@ class AttachedEnvironmentTemplate:
     ``EnvironmentTemplate[i]`` (typically the file the template was read
     from). Mirrors ``openjd_model::AttachedEnvironmentTemplate``. Wherever an
     attachment is taken, a bare ``EnvironmentTemplate`` is the same as
-    ``AttachedEnvironmentTemplate(template)``.
+    ``AttachedEnvironmentTemplate(template=template)``.
     """
 
     MAX_LABEL_LEN: builtins.int = 1024
@@ -310,7 +310,7 @@ class AttachedEnvironmentTemplate:
     @property
     def label(self) -> typing.Optional[builtins.str]: ...
     def __new__(
-        cls, template: EnvironmentTemplate, *, label: typing.Optional[builtins.str] = None
+        cls, *, template: EnvironmentTemplate, label: typing.Optional[builtins.str] = None
     ) -> AttachedEnvironmentTemplate: ...
     @staticmethod
     def is_valid_label(label: builtins.str) -> builtins.bool:
@@ -540,6 +540,7 @@ class DiscardedHostRequirement:
         """
 
     def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+    def __hash__(self) -> builtins.int: ...
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -548,7 +549,7 @@ class Document:
     The document of a submission that declares something: the Job Template,
     or the Environment Template attached at ``index``, with the ``label``
     the caller gave it. Mirrors the two variants of ``openjd_model::job::Document``:
-    ``Document.job_template()`` and ``Document.environment_template(index, label)``
+    ``Document.job_template()`` and ``Document.environment_template(index=..., label=...)``
     build them, and ``index`` and ``label`` are ``None`` for the Job Template.
     """
 
@@ -565,6 +566,10 @@ class Document:
         """
 
     def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+    def __lt__(self, other: builtins.object, /) -> builtins.bool: ...
+    def __le__(self, other: builtins.object, /) -> builtins.bool: ...
+    def __gt__(self, other: builtins.object, /) -> builtins.bool: ...
+    def __ge__(self, other: builtins.object, /) -> builtins.bool: ...
     def __hash__(self) -> builtins.int: ...
     @staticmethod
     def job_template() -> Document:
@@ -574,7 +579,7 @@ class Document:
 
     @staticmethod
     def environment_template(
-        index: builtins.int, label: typing.Optional[builtins.str] = None
+        *, index: builtins.int, label: typing.Optional[builtins.str] = None
     ) -> Document:
         r"""
         The Environment Template attached at ``index``.
@@ -584,7 +589,9 @@ class Document:
     def __repr__(self) -> builtins.str: ...
     def __reduce__(self) -> tuple[typing.Any, tuple]:
         r"""
-        Pickle support — round-trips through the static constructors.
+        Pickle support — round-trips through the static constructors. The
+        keyword-only ``environment_template`` is reached through
+        ``functools.partial``, since a reducer passes arguments by position.
         """
 
 @typing.final
@@ -753,15 +760,13 @@ class EnvironmentParameterValues:
     @property
     def values(self) -> SerializedSymbolTable: ...
     def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+    def __hash__(self) -> builtins.int: ...
     def __new__(
-        cls,
-        *,
-        environment: builtins.str,
-        values: SerializedSymbolTable,
-        document: typing.Optional[Document] = None,
+        cls, *, document: Document, environment: builtins.str, values: SerializedSymbolTable
     ) -> EnvironmentParameterValues:
         r"""
-        ``document`` defaults to the Job Template.
+        All three are required, as openjd-model's fields are: an Environment
+        name is unique only within its ``document``.
         """
 
     def values_equal(self, other: EnvironmentParameterValues) -> builtins.bool:
@@ -1566,7 +1571,7 @@ class Job:
     def job_environment_documents(self) -> typing.Optional[builtins.list[Document]]:
         r"""
         ENV_PARAMS: the document that declares each ``job_environments``
-        entry, index for index: ``Document.environment_template(i, label)``
+        entry, index for index: ``Document.environment_template(index=i, label=label)``
         for an Environment Template attached to the submission, whose
         Environments come first, and ``Document.job_template()`` for the Job
         Template's own. ``None`` when no Environment Template is attached.
@@ -2646,7 +2651,7 @@ class Session:
         """
 
     def environment_parameters(
-        self, identifier: builtins.str
+        self, *, identifier: builtins.str
     ) -> typing.Optional[EnvironmentParameterValues]:
         r"""
         ENV_PARAMS: the parameter values the entered Environment
@@ -2689,17 +2694,28 @@ class Session:
         identifier once the onEnter action is running.
 
         ENV_PARAMS: `parameters` is the Step's `environment_parameters`
-        entry for this Environment (`Step.environment_parameters_for`). Its
-        values are bound as `Env.Param.<name>` (a PATH value path-mapped)
-        and `Env.RawParam.<name>` for this Environment's variables, actions
-        and embedded files, and are kept until it is exited.
+        entry for this Environment (`Step.environment_parameters_for`), or
+        `None`, which binds no Environment parameter symbols. Its values are
+        bound as `Env.Param.<name>` (PATH values and LIST[PATH] elements
+        path-mapped) and `Env.RawParam.<name>` (unmapped) for this
+        Environment's variables, actions, embedded files and wrap hooks, and
+        are kept until it is exited. The values are not checked against the
+        Environment's parameter definitions.
 
-        Raises `SessionError` if the session isn't `READY`, if
-        `identifier` is already entered, if a second environment with a
-        wrap hook is entered, or if `parameters` is for a different
-        Environment (only the name is checked). A failure after that,
-        such as an environment variable that doesn't resolve, fails the
-        action; the environment still counts as entered and must be exited.
+        Raises `SessionError`, before anything is recorded, if the session
+        isn't `READY`, if `identifier` is already entered, if a second
+        environment with a wrap hook is entered, if `parameters.environment`
+        is not the Environment's name, if `parameters.values` is not one
+        entry per bare parameter name of an Environment parameter type, or
+        if a PATH value or LIST[PATH] element is longer than path mapping's
+        limit. A failure after that, such as an environment variable that
+        doesn't resolve, fails the action; the environment still counts as
+        entered and must be exited.
+
+        This one method covers openjd-sessions' `enter_environment` and
+        `enter_environment_with_output`: it returns once the action is running,
+        and the action's output reaches Python through `logging` and
+        `action_status`.
 
         Waits for the action thread, which logs through Python's `logging`,
         so don't call it while holding a lock that a logging handler takes.
@@ -2910,23 +2926,25 @@ class Step:
         """
 
     def enters_job_environment(
-        self, environment: builtins.str, *, document: typing.Optional[Document] = None
+        self, *, document: Document, environment: builtins.str
     ) -> builtins.bool:
         r"""
         ENV_PARAMS: whether this Step's Sessions enter the Job Environment
-        ``environment`` declared by ``document`` (default: the Job Template).
-        True whatever the name when ``environment_statuses`` is ``None``,
-        since a Step then enters every Environment of the Job.
+        ``environment`` declared by ``document``. Both are required, because an
+        Environment name is unique only within its document. True whatever the
+        name when ``environment_statuses`` is ``None``, since a Step then enters
+        every Environment of the Job.
         """
 
     def environment_parameters_for(
-        self, environment: builtins.str, *, document: typing.Optional[Document] = None
+        self, *, document: Document, environment: builtins.str
     ) -> typing.Optional[EnvironmentParameterValues]:
         r"""
         ENV_PARAMS: this Step's ``environment_parameters`` entry for the
-        Environment ``environment`` declared by ``document`` (default: the Job
-        Template), or ``None`` when its Sessions do not enter that Environment
-        or it declares no parameters.
+        Environment ``environment`` declared by ``document``, or ``None`` when
+        its Sessions do not enter that Environment or it declares no
+        parameters. Both are required, because an Environment name is unique
+        only within its document.
         """
 
     def enters_same_job_environments(self, other: Step) -> builtins.bool:
@@ -4417,6 +4435,14 @@ class ModelExtension(enum.Enum):
     RFC 0010, Environment parameters.
     """
 
+    ALL: builtins.tuple[ModelExtension, ...]
+    r"""
+    Every extension these bindings support, in openjd-model's order
+    (`ModelExtension::ALL`). Pass their names as `supported_extensions`
+    to accept every extension. It includes `ENV_PARAMS`, which the
+    pure-Python `openjd.model` does not support. A tuple, so the shared
+    class attribute cannot be changed.
+    """
     @property
     def name(self) -> builtins.str:
         r"""
@@ -4431,15 +4457,6 @@ class ModelExtension(enum.Enum):
 
     def __repr__(self) -> builtins.str: ...
     def __str__(self) -> builtins.str: ...
-    @staticmethod
-    def all() -> builtins.list[ModelExtension]:
-        r"""
-        Every extension these bindings support, in openjd-model's order
-        (`ModelExtension::ALL`). Pass their names as `supported_extensions`
-        to accept every extension. It includes `ENV_PARAMS`, which the
-        pure-Python `openjd.model` does not support.
-        """
-
     @staticmethod
     def from_str(s: builtins.str) -> typing.Optional[ModelExtension]:
         r"""

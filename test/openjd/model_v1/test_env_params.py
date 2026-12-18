@@ -112,7 +112,7 @@ class TestSupportedExtension:
         assert jt.profile.has_extension(ModelExtension.EXPR)
 
     def test_every_extension_is_an_allowlist_that_names_env_params(self) -> None:
-        names = [e.as_str() for e in ModelExtension.all()]
+        names = [e.as_str() for e in ModelExtension.ALL]
         assert "ENV_PARAMS" in names
         assert _decode().profile.has_extension(ModelExtension.ENV_PARAMS)
         jt = decode_job_template(template=_TEMPLATE, supported_extensions=names)
@@ -123,9 +123,23 @@ class TestSupportedExtension:
         template["extensions"] = ["EXPR"]
         with pytest.raises(ModelValidationError) as excinfo:
             decode_job_template(template=template, supported_extensions=["EXPR"])
-        message = str(excinfo.value)
-        assert "jobEnvironments[0] -> activation" in message
-        assert "steps[1] -> dependencies[0]" in message
+        assert str(excinfo.value) == (
+            "7 validation errors for JobTemplate\n"
+            "jobEnvironments[0] -> enableIf:\n"
+            "\tenableIf on an Environment requires the ENV_PARAMS extension.\n"
+            "jobEnvironments[0] -> activation:\n"
+            "\tactivation on an Environment requires the ENV_PARAMS extension.\n"
+            "jobEnvironments[0] -> hostRequirements:\n"
+            "\thostRequirements on an Environment requires the ENV_PARAMS extension.\n"
+            "jobEnvironments[0] -> exclusiveGroup:\n"
+            "\texclusiveGroup on an Environment requires the ENV_PARAMS extension.\n"
+            "jobEnvironments[0] -> envParameterDefinitions:\n"
+            "\tenvParameterDefinitions on an Environment requires the ENV_PARAMS extension.\n"
+            "steps[1] -> dependencies[0]:\n"
+            "\tthe 'environment' form of a dependency requires the ENV_PARAMS extension.\n"
+            "steps[1] -> dependencies[1]:\n"
+            "\tthe 'step' form of a dependency requires the ENV_PARAMS extension."
+        )
 
 
 class TestWithoutTheExtension:
@@ -326,8 +340,11 @@ class TestStepDependency:
         assert StepDependency(environment="E", parameters={"P": 1}) != StepDependency(
             environment="E", parameters={"P": 2}
         )
-        with pytest.raises(TypeError, match="unhashable"):
+        with pytest.raises(TypeError) as excinfo:
             hash(a)
+        assert str(excinfo.value) == (
+            "unhashable type: 'openjd.model._v1.template.TemplateStepDependency'"
+        )
 
     @pytest.mark.parametrize(
         "dep",
@@ -365,8 +382,13 @@ class TestStepDependency:
         assert dep.parameters == {"A": {"x": 1}, "B": 2}
 
     def test_a_str_with_braces_must_parse(self) -> None:
-        with pytest.raises(ExpressionError, match="Braces mismatch"):
+        with pytest.raises(ExpressionError) as excinfo:
             StepDependency(environment="E", parameters={"A": "a{{b"})
+        assert str(excinfo.value) == (
+            "Failed to parse interpolation expression at [1, 4]. Reason: Braces mismatch.\n"
+            "  a{{b\n"
+            "   ^~"
+        )
 
     def test_an_entry_with_two_forms_builds_and_names_neither(self) -> None:
         dep = StepDependency(depends_on="A", environment="E")
@@ -398,8 +420,11 @@ class TestExprField:
 
     @pytest.mark.parametrize("value", [[1], {"a": 1}, b"x"])
     def test_other_types_are_refused(self, value: Any) -> None:
-        with pytest.raises(TypeError):
+        with pytest.raises(TypeError) as excinfo:
             ExprField(value)
+        assert str(excinfo.value) == (
+            f"ExprField() takes a bool, int, float, str or None, not {type(value).__name__}"
+        )
 
     @pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
     def test_a_non_finite_float_is_refused(self, value: str) -> None:
@@ -409,8 +434,11 @@ class TestExprField:
 
     @pytest.mark.parametrize("value", [2**63, 2**64 - 1])
     def test_an_int_that_decoding_refuses_is_refused(self, value: int) -> None:
-        with pytest.raises(OverflowError, match="2\\*\\*63 to 2\\*\\*64 - 1"):
+        with pytest.raises(OverflowError) as excinfo:
             ExprField(value)
+        assert str(excinfo.value) == (
+            "an ExprField integer from 2**63 to 2**64 - 1 is refused, as decoding refuses it"
+        )
 
     @pytest.mark.parametrize("value", [2**64, 2**70, -(2**63) - 1])
     def test_an_int_outside_u64_and_i64_is_read_as_a_float(self, value: int) -> None:
@@ -498,8 +526,9 @@ class TestEnvironmentParameterDefinition:
         assert d.default is None
 
     def test_a_definition_that_does_not_decode_raises(self) -> None:
-        with pytest.raises(DecodeValidationError):
+        with pytest.raises(DecodeValidationError) as excinfo:
             EnvironmentParameterDefinition({"name": "P", "type": "NOPE"})
+        assert str(excinfo.value) == "unknown parameter type: 'NOPE'"
 
     def test_it_pickles(self) -> None:
         d = EnvironmentParameterDefinition({"name": "P", "type": "INT", "default": 2})

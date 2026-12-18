@@ -45,6 +45,10 @@ The `openjd-sessions` crate provides:
 Key methods on `Session`:
 - `with_config(SessionConfig)` — constructor
 - `enter_environment(env, resolved_symtab, parameters, identifier, os_env_vars)` — async
+- `enter_environment_with_output(...)` — the same, also returning the action's stdout;
+  not bound: the binding's `enter_environment` returns once the action is running, and
+  output reaches Python through `logging` and `action_status`, so it covers both
+- `environment_parameters(identifier)` — the values an entered Environment was entered with
 - `exit_environment(identifier, resolved_symtab, keep_running, os_env_vars)` — async
 - `run_task(script, task_params, resolved_symtab, os_env_vars)` — async
 - `run_subprocess(command, args, timeout, os_env_vars, ...)` — async
@@ -117,7 +121,7 @@ class Session:
     environments_entered: list[str]
 
     # ENV_PARAMS: the values an entered environment was entered with, or None
-    def environment_parameters(self, identifier: str) -> Optional[EnvironmentParameterValues]: ...
+    def environment_parameters(self, *, identifier: str) -> Optional[EnvironmentParameterValues]: ...
 
     def extend_path_mapping_rules(self, additional: list[PathMappingRule]) -> None: ...
 
@@ -292,19 +296,24 @@ Job Environment needs one: build it with
 `create_environment(env_template, job_parameter_values=...)`.
 
 `enter_environment(parameters=...)` takes the Step's ENV_PARAMS values for
-the Environment, `step.environment_parameters_for(name, document=...)`
+the Environment, `step.environment_parameters_for(document=..., environment=...)`
 (openjd-rs#683 in openjd-sessions 0.13.0). The session binds each value as
-`Env.Param.<name>`, a PATH or LIST[PATH] value path-mapped, and
-`Env.RawParam.<name>`, unmapped, for the Environment's variables, actions
-and embedded files, and keeps them until the Environment is exited, so
-`onExit` sees them too. `environment_parameters(identifier)` returns them
-once the `onEnter` action has ended, as `environments_entered` lists the
-Environment only then; while `onEnter` runs it returns `None`. Values for a
-different Environment name raise `SessionError` before anything runs, and
-the Environment is not entered. The session checks only the name: it does
-not check `document`, or that the Environment declares the parameters:
-`Environment 'Other': invalid Environment parameter values: the values are
-for Environment 'Lic'.` Without `parameters`, the session binds no `Env.Param.*`, so
+`Env.Param.<name>`, a PATH value or LIST[PATH] element path-mapped, and
+`Env.RawParam.<name>`, unmapped, for the Environment's variables, actions,
+embedded files and wrap hooks, and keeps them until the Environment is
+exited, so `onExit` sees them too. `environment_parameters(identifier=...)`
+returns them once the `onEnter` action has ended, as `environments_entered`
+lists the Environment only then; while `onEnter` runs it returns `None`.
+
+As openjd-sessions does, the session checks the form of `parameters` but not
+the values against the Environment's parameter definitions, nor `document`.
+It raises `SessionError` before anything is recorded, and the Environment is
+not entered, when `parameters.environment` is not the Environment's name
+(`Environment 'Other': invalid Environment parameter values: the values are
+for Environment 'Lic'.`), when `parameters.values` is not one entry per bare
+parameter name of an Environment parameter type (`... parameter 'Seats'
+appears more than once.`), and when a PATH value or LIST[PATH] element is
+longer than path mapping's 32,768-byte limit. Without `parameters`, the session binds no `Env.Param.*`, so
 an action that reads one fails with `Undefined variable: 'Env.Param.<name>'`. The pure-Python `openjd.sessions.Session`
 has no ENV_PARAMS.
 
@@ -496,7 +505,7 @@ Verify action status, progress, stdout capture.
 
 ```toml
 # rust-bindings/Cargo.toml additions
-openjd-sessions = { git = "...", branch = "prototype" }
+openjd-sessions = "0.13.0"
 tokio = { version = "1", features = ["rt", "process", "io-util", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 ```

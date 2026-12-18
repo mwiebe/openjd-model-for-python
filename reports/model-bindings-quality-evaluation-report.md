@@ -371,6 +371,11 @@ divergence flagged in §8.
   Template's definition `EnvironmentTemplate[i]`, or its label, since
   openjd-model 0.19.0; before it was `EnvironmentTemplate '<name>'`. v0
   gives `EnvironmentTemplate for <name>`.
+* **Unsupported extension class** — for any extension the caller does not
+  support, v1 raises `ModelValidationError`, as openjd-model reports it with
+  its other validation errors, and v0 raises `DecodeValidationError`. The
+  message is the same (`extensions: Unsupported extension names: ...`).
+  Documented in `specs/python-model-interface.md` ("ENV_PARAMS").
 
 ## 6. Build and Test Results
 

@@ -112,9 +112,16 @@ class TestModelExtension:
         assert parsed == ext
 
     def test_all_lists_every_member_once(self) -> None:
-        names = [e.name for e in ModelExtension.all()]
+        names = [e.name for e in ModelExtension.ALL]
         assert sorted(names) == sorted(_rust_extension_members())
         assert len(names) == len(set(names))
+
+    def test_all_is_an_immutable_class_constant(self) -> None:
+        # openjd-model's ModelExtension::ALL is a constant; the shared class
+        # attribute is a tuple so a caller cannot change it.
+        assert isinstance(ModelExtension.ALL, tuple)
+        assert ModelExtension.ALL is ModelExtension.ALL
+        assert ModelExtension.ALL[-1] == ModelExtension.ENV_PARAMS
 
     @pytest.mark.parametrize("name", [e.value for e in ExtensionName])
     def test_name_round_trips_to_its_own_member(self, name: str) -> None:

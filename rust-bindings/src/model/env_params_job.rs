@@ -31,7 +31,7 @@ use crate::expr::PySerializedSymbolTable;
 /// The document of a submission that declares something: the Job Template,
 /// or the Environment Template attached at ``index``, with the ``label``
 /// the caller gave it. Mirrors the two variants of ``openjd_model::job::Document``:
-/// ``Document.job_template()`` and ``Document.environment_template(index, label)``
+/// ``Document.job_template()`` and ``Document.environment_template(index=..., label=...)``
 /// build them, and ``index`` and ``label`` are ``None`` for the Job Template.
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
 #[pyclass(
@@ -39,10 +39,11 @@ use crate::expr::PySerializedSymbolTable;
     name = "Document",
     frozen,
     eq,
+    ord,
     hash,
     from_py_object
 )]
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PyDocument {
     pub(crate) inner: Document,
 }
@@ -60,7 +61,7 @@ impl PyDocument {
 
     /// The Environment Template attached at ``index``.
     #[staticmethod]
-    #[pyo3(signature = (index, label=None))]
+    #[pyo3(signature = (*, index, label=None))]
     fn environment_template(index: usize, label: Option<&str>) -> Self {
         Self {
             inner: Document::EnvironmentTemplate {
@@ -95,21 +96,29 @@ impl PyDocument {
     fn __repr__(&self) -> String {
         match &self.inner {
             Document::EnvironmentTemplate { index, label } => match label {
-                Some(l) => format!("Document.environment_template({index}, {l:?})"),
-                None => format!("Document.environment_template({index})"),
+                Some(l) => format!("Document.environment_template(index={index}, label={l:?})"),
+                None => format!("Document.environment_template(index={index})"),
             },
             _ => "Document.job_template()".to_string(),
         }
     }
 
-    /// Pickle support — round-trips through the static constructors.
+    /// Pickle support — round-trips through the static constructors. The
+    /// keyword-only ``environment_template`` is reached through
+    /// ``functools.partial``, since a reducer passes arguments by position.
     #[allow(clippy::type_complexity)] // pickle reducer tuple shape is by design
     fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, Py<PyTuple>)> {
         let cls = py.get_type::<Self>();
         match &self.inner {
             Document::EnvironmentTemplate { index, label } => {
-                let args = (*index, label.clone()).into_pyobject(py)?;
-                Ok((cls.getattr("environment_template")?, args.unbind()))
+                let kwargs = pyo3::types::PyDict::new(py);
+                kwargs.set_item("index", *index)?;
+                kwargs.set_item("label", label.clone())?;
+                let ctor = py
+                    .import("functools")?
+                    .getattr("partial")?
+                    .call((cls.getattr("environment_template")?,), Some(&kwargs))?;
+                Ok((ctor, PyTuple::empty(py).unbind()))
             }
             _ => Ok((cls.getattr("job_template")?, PyTuple::empty(py).unbind())),
         }
@@ -199,9 +208,10 @@ impl PyEnvironmentRef {
     name = "EnvironmentParameterValues",
     frozen,
     eq,
+    hash,
     from_py_object
 )]
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PyEnvironmentParameterValues {
     pub(crate) inner: EnvironmentParameterValues,
 }
@@ -209,17 +219,14 @@ pub(crate) struct PyEnvironmentParameterValues {
 #[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
 #[pymethods]
 impl PyEnvironmentParameterValues {
-    /// ``document`` defaults to the Job Template.
+    /// All three are required, as openjd-model's fields are: an Environment
+    /// name is unique only within its ``document``.
     #[new]
-    #[pyo3(signature = (*, environment, values, document=None))]
-    fn new(
-        environment: String,
-        values: &PySerializedSymbolTable,
-        document: Option<&PyDocument>,
-    ) -> Self {
+    #[pyo3(signature = (*, document, environment, values))]
+    fn new(document: &PyDocument, environment: String, values: &PySerializedSymbolTable) -> Self {
         Self {
             inner: EnvironmentParameterValues {
-                document: document.map(|d| d.inner.clone()).unwrap_or_default(),
+                document: document.inner.clone(),
                 environment,
                 values: values.inner.clone(),
             },
@@ -278,12 +285,12 @@ impl PyEnvironmentParameterValues {
 
     fn __repr__(&self) -> String {
         format!(
-            "EnvironmentParameterValues(environment={:?}, document={})",
-            self.inner.environment,
+            "EnvironmentParameterValues(document={}, environment={:?})",
             PyDocument {
                 inner: self.inner.document.clone()
             }
-            .__repr__()
+            .__repr__(),
+            self.inner.environment
         )
     }
 
@@ -372,9 +379,10 @@ impl PyHostRequirementKind {
     name = "DiscardedHostRequirement",
     frozen,
     eq,
+    hash,
     from_py_object
 )]
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PyDiscardedHostRequirement {
     pub(crate) inner: openjd_model::job::DiscardedHostRequirement,
 }
@@ -841,7 +849,7 @@ impl PyStepEnvironmentStatuses {
 /// ``EnvironmentTemplate[i]`` (typically the file the template was read
 /// from). Mirrors ``openjd_model::AttachedEnvironmentTemplate``. Wherever an
 /// attachment is taken, a bare ``EnvironmentTemplate`` is the same as
-/// ``AttachedEnvironmentTemplate(template)``.
+/// ``AttachedEnvironmentTemplate(template=template)``.
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
 #[pyclass(
     module = "openjd.model._v1.template",
@@ -859,7 +867,7 @@ pub(crate) struct PyAttachedEnvironmentTemplate {
 #[pymethods]
 impl PyAttachedEnvironmentTemplate {
     #[new]
-    #[pyo3(signature = (template, *, label=None))]
+    #[pyo3(signature = (*, template, label=None))]
     fn new(template: &PyEnvironmentTemplate, label: Option<String>) -> Self {
         Self {
             template: template.inner.clone(),
