@@ -444,14 +444,20 @@ class TestParameters:
     def test_known_environment_statuses_never_raises(self) -> None:
         # openjd-model's known_environment_statuses returns statuses with no
         # Result, so a label job creation refuses gives statuses too.
-        statuses = known_environment_statuses(
-            job_template=_job_template(),
-            environment_templates=[
-                AttachedEnvironmentTemplate(template=_env_template(), label="conda.yaml"),
-                AttachedEnvironmentTemplate(template=_env_template(), label="conda.yaml"),
-            ],
-        )
-        assert len(statuses) == 3
+        def rows(labels: list[str]) -> list[list[tuple[str, Any]]]:
+            statuses = known_environment_statuses(
+                job_template=_job_template(),
+                environment_templates=[
+                    AttachedEnvironmentTemplate(template=_env_template(), label=label)
+                    for label in labels
+                ],
+            )
+            return [[(r.environment, r.status) for r in s.environments] for s in statuses]
+
+        refused = rows(["conda.yaml", "conda.yaml"])
+        assert len(refused) == 3
+        # The same statuses as with labels job creation accepts.
+        assert refused == rows(["a.yaml", "b.yaml"])
 
     def test_merge_names_the_labeled_source(self) -> None:
         merged = merge_job_parameter_definitions(
@@ -564,7 +570,16 @@ class TestJobSideTypes:
 
     @pytest.mark.parametrize("document", [_JT, _CONDA, Document.environment_template(index=3)])
     def test_document_pickles(self, document: Document) -> None:
-        assert pickle.loads(pickle.dumps(document)) == document
+        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+            assert pickle.loads(pickle.dumps(document, protocol=protocol)) == document
+
+    @pytest.mark.parametrize("label", ["", "é/ü\\\"'\n\t", "x" * 1024])
+    def test_a_document_with_any_label_pickles(self, label: str) -> None:
+        document = Document.environment_template(index=2**63, label=label)
+        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+            loaded = pickle.loads(pickle.dumps(document, protocol=protocol))
+            assert (loaded, loaded.index, loaded.label) == (document, 2**63, label)
+        assert copy.deepcopy(document) == document
 
     def test_environment_ref_pickles(self) -> None:
         ref = EnvironmentRef(document=_CONDA, environment="Conda")
@@ -623,10 +638,18 @@ class TestJobSideTypes:
         # Document derives Ord: the Job Template, then attachments by index,
         # then by label.
         a0 = Document.environment_template(index=0)
-        a0_label = Document.environment_template(index=0, label="a.yaml")
-        a1 = Document.environment_template(index=1)
-        assert sorted([a1, a0_label, _JT, a0]) == [_JT, a0, a0_label, a1]
-        assert _JT < a0 < a0_label < a1
+        a0_a = Document.environment_template(index=0, label="a.yaml")
+        a0_z = Document.environment_template(index=0, label="z.yaml")
+        a1_a = Document.environment_template(index=1, label="a.yaml")
+        expected = [_JT, a0, a0_a, a0_z, a1_a]
+        assert sorted(reversed(expected)) == expected
+        assert _JT < a0 < a0_a < a0_z < a1_a
+        assert a1_a >= a0_z and a0_z > a0_a and a0 <= a0
+        with pytest.raises(TypeError) as excinfo:
+            _JT < 1  # type: ignore[operator]
+        assert str(excinfo.value) == (
+            "'<' not supported between instances of 'openjd.model._v1.job.Document' and 'int'"
+        )
 
     def test_document_environment_template_is_keyword_only(self) -> None:
         with pytest.raises(TypeError) as excinfo:

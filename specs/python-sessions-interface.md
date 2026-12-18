@@ -300,7 +300,7 @@ the Environment, `step.environment_parameters_for(document=..., environment=...)
 (openjd-rs#683 in openjd-sessions 0.13.0). The session binds each value as
 `Env.Param.<name>`, a PATH value or LIST[PATH] element path-mapped, and
 `Env.RawParam.<name>`, unmapped, for the Environment's variables, actions,
-embedded files and wrap hooks, and keeps them until the Environment is
+embedded files and its own wrap hooks, and nothing else, and keeps them until the Environment is
 exited, so `onExit` sees them too. `environment_parameters(identifier=...)`
 returns them once the `onEnter` action has ended, as `environments_entered`
 lists the Environment only then; while `onEnter` runs it returns `None`.

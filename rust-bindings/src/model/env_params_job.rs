@@ -103,22 +103,24 @@ impl PyDocument {
         }
     }
 
-    /// Pickle support — round-trips through the static constructors. The
-    /// keyword-only ``environment_template`` is reached through
-    /// ``functools.partial``, since a reducer passes arguments by position.
+    /// Pickle support — round-trips through the static constructors, the
+    /// keyword-only ``environment_template`` through ``_reconstruct_kwargs``.
     #[allow(clippy::type_complexity)] // pickle reducer tuple shape is by design
     fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, Py<PyTuple>)> {
         let cls = py.get_type::<Self>();
         match &self.inner {
             Document::EnvironmentTemplate { index, label } => {
-                let kwargs = pyo3::types::PyDict::new(py);
+                let helper = py
+                    .import("openjd._openjd_rs")?
+                    .getattr("_reconstruct_kwargs")?;
+                let kwargs = PyDict::new(py);
                 kwargs.set_item("index", *index)?;
                 kwargs.set_item("label", label.clone())?;
-                let ctor = py
-                    .import("functools")?
-                    .getattr("partial")?
-                    .call((cls.getattr("environment_template")?,), Some(&kwargs))?;
-                Ok((ctor, PyTuple::empty(py).unbind()))
+                let args = PyTuple::new(
+                    py,
+                    [cls.getattr("environment_template")?, kwargs.into_any()],
+                )?;
+                Ok((helper, args.unbind()))
             }
             _ => Ok((cls.getattr("job_template")?, PyTuple::empty(py).unbind())),
         }

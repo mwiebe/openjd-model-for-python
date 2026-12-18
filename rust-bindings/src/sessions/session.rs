@@ -766,8 +766,8 @@ impl PySession {
     /// `None`, which binds no Environment parameter symbols. Its values are
     /// bound as `Env.Param.<name>` (PATH values and LIST[PATH] elements
     /// path-mapped) and `Env.RawParam.<name>` (unmapped) for this
-    /// Environment's variables, actions, embedded files and wrap hooks, and
-    /// are kept until it is exited. The values are not checked against the
+    /// Environment's variables, actions, embedded files and its own wrap
+    /// hooks, and nothing else, and are kept until it is exited. The values are not checked against the
     /// Environment's parameter definitions.
     ///
     /// Raises `SessionError`, before anything is recorded, if the session

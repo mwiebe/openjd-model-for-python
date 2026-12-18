@@ -374,7 +374,8 @@ divergence flagged in §8.
 * **Unsupported extension class** — for any extension the caller does not
   support, v1 raises `ModelValidationError`, as openjd-model reports it with
   its other validation errors, and v0 raises `DecodeValidationError`. The
-  message is the same (`extensions: Unsupported extension names: ...`).
+  `extensions: Unsupported extension names: ...` line is the same; the
+  heading differs (v0 writes `1 validation errors`).
   Documented in `specs/python-model-interface.md` ("ENV_PARAMS").
 
 ## 6. Build and Test Results

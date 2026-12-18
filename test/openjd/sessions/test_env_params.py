@@ -189,6 +189,9 @@ def test_without_values_an_action_that_reads_one_fails(tmp_path: Path) -> None:
 
 _INVALID = "Environment 'Lic': invalid Environment parameter values: "
 _LONG_PATH = "/src/" + "a" * 32_769
+# A long parameter name is quoted shortened, as openjd-sessions quotes it.
+_LONG_NAME = "N" * 120
+_SHORT_NAME = "N" * 50 + "..." + "N" * 50
 
 
 @pytest.mark.parametrize(
@@ -240,6 +243,46 @@ _LONG_PATH = "/src/" + "a" * 32_769
             "Failed to apply path mapping to Env.Param.Dir: the path is 32774 bytes long, more "
             "than the limit of 32768 bytes",
             id="path-too-long",
+        ),
+        pytest.param(
+            [5],
+            _INVALID + "entry 0 has no string 'name'.",
+            id="entry-not-an-object",
+        ),
+        pytest.param(
+            [{"name": "Seats", "value": "1"}],
+            _INVALID + "parameter 'Seats' has no string 'type'.",
+            id="no-type",
+        ),
+        pytest.param(
+            [{"name": "1abc", "type": "int", "value": "1"}],
+            _INVALID + "'1abc' is not a parameter name; a name is a letter or '_' followed by "
+            "letters, digits, or '_'.",
+            id="not-an-identifier",
+        ),
+        pytest.param(
+            [{"name": "Dir", "type": "path", "value": 5}],
+            _INVALID + "parameter 'Dir': a path value must be a string.",
+            id="path-not-a-string",
+        ),
+        pytest.param(
+            [{"name": "Dir", "type": "list[path]", "value": "/src/a"}],
+            _INVALID + "parameter 'Dir': a list[path] value must be a list of strings.",
+            id="list-path-not-a-list",
+        ),
+        pytest.param(
+            [
+                {"name": _LONG_NAME, "type": "int", "value": "1"},
+                {"name": _LONG_NAME, "type": "int", "value": "2"},
+            ],
+            _INVALID + f"parameter '{_SHORT_NAME}' appears more than once.",
+            id="long-name-shortened",
+        ),
+        pytest.param(
+            [{"name": _LONG_NAME, "type": "path", "value": _LONG_PATH}],
+            f"Failed to apply path mapping to Env.Param.{_SHORT_NAME}: the path is 32774 bytes "
+            "long, more than the limit of 32768 bytes",
+            id="long-name-shortened-in-path-error",
         ),
         pytest.param(
             [{"name": "Dir", "type": "list[path]", "value": ["/src/a", _LONG_PATH]}],

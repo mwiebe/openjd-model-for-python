@@ -209,8 +209,8 @@ impl PyModelExtension {
     /// Every extension these bindings support, in openjd-model's order
     /// (`ModelExtension::ALL`). Pass their names as `supported_extensions`
     /// to accept every extension. It includes `ENV_PARAMS`, which the
-    /// pure-Python `openjd.model` does not support. A tuple, so the shared
-    /// class attribute cannot be changed.
+    /// pure-Python `openjd.model` does not support. A tuple, so its contents
+    /// cannot be changed.
     #[classattr]
     #[allow(non_snake_case)] // Python class-constant naming, as `ExprExtension.ALL`
     fn ALL(py: Python<'_>) -> PyResult<Py<pyo3::types::PyTuple>> {

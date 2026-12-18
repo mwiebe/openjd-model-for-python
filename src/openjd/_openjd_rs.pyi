@@ -589,9 +589,8 @@ class Document:
     def __repr__(self) -> builtins.str: ...
     def __reduce__(self) -> tuple[typing.Any, tuple]:
         r"""
-        Pickle support — round-trips through the static constructors. The
-        keyword-only ``environment_template`` is reached through
-        ``functools.partial``, since a reducer passes arguments by position.
+        Pickle support — round-trips through the static constructors, the
+        keyword-only ``environment_template`` through ``_reconstruct_kwargs``.
         """
 
 @typing.final
@@ -2698,8 +2697,8 @@ class Session:
         `None`, which binds no Environment parameter symbols. Its values are
         bound as `Env.Param.<name>` (PATH values and LIST[PATH] elements
         path-mapped) and `Env.RawParam.<name>` (unmapped) for this
-        Environment's variables, actions, embedded files and wrap hooks, and
-        are kept until it is exited. The values are not checked against the
+        Environment's variables, actions, embedded files and its own wrap
+        hooks, and nothing else, and are kept until it is exited. The values are not checked against the
         Environment's parameter definitions.
 
         Raises `SessionError`, before anything is recorded, if the session
@@ -4440,8 +4439,8 @@ class ModelExtension(enum.Enum):
     Every extension these bindings support, in openjd-model's order
     (`ModelExtension::ALL`). Pass their names as `supported_extensions`
     to accept every extension. It includes `ENV_PARAMS`, which the
-    pure-Python `openjd.model` does not support. A tuple, so the shared
-    class attribute cannot be changed.
+    pure-Python `openjd.model` does not support. A tuple, so its contents
+    cannot be changed.
     """
     @property
     def name(self) -> builtins.str:
