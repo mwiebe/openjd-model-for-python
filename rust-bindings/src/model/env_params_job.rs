@@ -33,6 +33,8 @@ use crate::expr::PySerializedSymbolTable;
 /// the caller gave it. Mirrors the two variants of ``openjd_model::job::Document``:
 /// ``Document.job_template()`` and ``Document.environment_template(index=..., label=...)``
 /// build them, and ``index`` and ``label`` are ``None`` for the Job Template.
+/// Two are equal only when kind, ``index`` and ``label`` all are. Not to be
+/// confused with ``DocumentType``, which is a template's text format.
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
 #[pyclass(
     module = "openjd.model._v1.job",
@@ -76,7 +78,7 @@ impl PyDocument {
     fn index(&self) -> Option<usize> {
         match &self.inner {
             Document::EnvironmentTemplate { index, .. } => Some(*index),
-            _ => None,
+            Document::JobTemplate => None,
         }
     }
 
@@ -85,7 +87,7 @@ impl PyDocument {
     fn label(&self) -> Option<&str> {
         match &self.inner {
             Document::EnvironmentTemplate { label, .. } => label.as_deref(),
-            _ => None,
+            Document::JobTemplate => None,
         }
     }
 
@@ -99,7 +101,7 @@ impl PyDocument {
                 Some(l) => format!("Document.environment_template(index={index}, label={l:?})"),
                 None => format!("Document.environment_template(index={index})"),
             },
-            _ => "Document.job_template()".to_string(),
+            Document::JobTemplate => "Document.job_template()".to_string(),
         }
     }
 
@@ -122,7 +124,9 @@ impl PyDocument {
                 )?;
                 Ok((helper, args.unbind()))
             }
-            _ => Ok((cls.getattr("job_template")?, PyTuple::empty(py).unbind())),
+            Document::JobTemplate => {
+                Ok((cls.getattr("job_template")?, PyTuple::empty(py).unbind()))
+            }
         }
     }
 }

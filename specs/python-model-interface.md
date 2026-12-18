@@ -857,9 +857,12 @@ env.variables               # Optional[dict[str, str]]
 env.resolved_symtab         # Optional[SerializedSymbolTable]
 ```
 
-`resolved_symtab` is the Environment's own table from job creation
-(`Job.Name`, and with ENV_PARAMS `Job.EnvNames`), holding the symbols it
-references; pass it as `resolved_symtab` to `Session.enter_environment`.
+`resolved_symtab` is the Environment's own table from job creation: the
+entries of the Job's table that the Environment references (`Param.*`,
+`Job.Name`, with ENV_PARAMS `Job.EnvNames`, and the `RawParam.*` value of a
+referenced PATH `Param.*`), empty when it references none, and `None` for a
+Step Environment, whose symbols are in `Step.resolved_symtab`.
+`Session.enter_environment` uses it when given no `resolved_symtab`.
 
 ### `EnvironmentScript` / `EnvironmentActions`
 
@@ -1085,7 +1088,13 @@ is entered.
 or `Document.environment_template(*, index, label=None)`, the two variants of
 openjd-model's `job::Document`, with the second's fields `index` and `label`
 (both `None` for the Job Template). `str(document)` is the name error paths use
-(`JobTemplate`, the label, else `EnvironmentTemplate[i]`). `EnvironmentRef(*,
+(`JobTemplate`, the label, else `EnvironmentTemplate[i]`). Two documents are
+equal only when kind, `index` and `label` all are, so pass the lookups a
+document job creation recorded (`job.job_environment_documents`,
+`job.entered_job_environments(step)`, `StepEnvironmentStatus.document`) rather
+than building an Environment Template's: `Document.environment_template(index=0)`
+without its label finds nothing. `Document.job_template()` is safe to build. A
+document or name the Job doesn't have gives `None` or `False`. `EnvironmentRef(*,
 document, environment)` names one Environment of the Job; Environment names
 are unique within a document, not across documents, so a consumer keys an
 Environment on both. Both pickle.
@@ -1093,12 +1102,12 @@ Environment on both. Both pickle.
 `EnvironmentParameterValues` is one entry of `step.environment_parameters`:
 
 ```python
-values = step.environment_parameters_for(document=Document.job_template(), environment="Lic")
-values.document                 # Document
-values.environment              # str
-values.values                   # SerializedSymbolTable, one entry per parameter
-values.values_equal(other)      # Template Schemas §3.2.2 equality of the values
-values.to_json_str()            # {"document": {"kind": "JobTemplate"}, "environment": ..., "values": [...]}
+entry = step.environment_parameters_for(document=Document.job_template(), environment="Lic")
+entry.document                  # Document
+entry.environment               # str
+entry.values                    # SerializedSymbolTable, one entry per parameter
+entry.values_equal(other)       # Template Schemas §3.2.2 equality of the values
+entry.to_json_str()             # {"document": {"kind": "JobTemplate"}, "environment": ..., "values": [...]}
 EnvironmentParameterValues.from_json_str(text)
 EnvironmentParameterValues(*, document, environment, values)
 ```

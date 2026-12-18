@@ -94,7 +94,10 @@ impl PyJob {
     /// entry, index for index: ``Document.environment_template(index=i, label=label)``
     /// for an Environment Template attached to the submission, whose
     /// Environments come first, and ``Document.job_template()`` for the Job
-    /// Template's own. ``None`` when no Environment Template is attached.
+    /// Template's own. ``None`` when no Environment Template is attached, so
+    /// don't zip it with ``job_environments`` directly: to visit the Job
+    /// Environments a Step enters with their documents, iterate
+    /// ``entered_job_environments(step)``.
     #[getter]
     fn job_environment_documents(&self) -> Option<Vec<PyDocument>> {
         self.inner.job_environment_documents.as_ref().map(|docs| {
@@ -267,9 +270,14 @@ impl PyStep {
 
     /// ENV_PARAMS: whether this Step's Sessions enter the Job Environment
     /// ``environment`` declared by ``document``. Both are required, because an
-    /// Environment name is unique only within its document. True whatever the
-    /// name when ``environment_statuses`` is ``None``, since a Step then enters
-    /// every Environment of the Job.
+    /// Environment name is unique only within its document. ``document`` must
+    /// equal the one job creation recorded, ``index`` and ``label`` included:
+    /// take it from ``Job.job_environment_documents``,
+    /// ``Job.entered_job_environments(step)`` or ``StepEnvironmentStatus.document``
+    /// rather than building one. True for any document and name when
+    /// ``environment_statuses`` is ``None``, since a Step then enters every
+    /// Environment of the Job; otherwise False for a document or name the Job
+    /// doesn't have.
     #[pyo3(signature = (*, document, environment))]
     fn enters_job_environment(&self, document: &PyDocument, environment: &str) -> bool {
         self.inner
@@ -280,7 +288,10 @@ impl PyStep {
     /// Environment ``environment`` declared by ``document``, or ``None`` when
     /// its Sessions do not enter that Environment or it declares no
     /// parameters. Both are required, because an Environment name is unique
-    /// only within its document.
+    /// only within its document. ``document`` must equal the one job creation
+    /// recorded, ``index`` and ``label`` included, as for
+    /// ``enters_job_environment``; a document or name the Job doesn't have
+    /// also gives ``None``.
     #[pyo3(signature = (*, document, environment))]
     fn environment_parameters_for(
         &self,
@@ -553,9 +564,13 @@ impl PyEnvironment {
         })
     }
 
-    /// The Environment's own resolved symbol table from job creation
-    /// (``Job.Name``, and with ``ENV_PARAMS`` ``Job.EnvNames``), or ``None``.
-    /// Pass it as ``resolved_symtab`` to ``Session.enter_environment``.
+    /// The Environment's own resolved symbol table from job creation: the
+    /// entries of the Job's table that the Environment references
+    /// (``Param.*``, ``Job.Name``, with ``ENV_PARAMS`` ``Job.EnvNames``, and the
+    /// ``RawParam.*`` value of a referenced PATH ``Param.*``), empty when it
+    /// references none. ``None`` for a Step Environment, whose symbols are in
+    /// ``Step.resolved_symtab``. ``Session.enter_environment`` uses this table
+    /// when it is given no ``resolved_symtab``.
     #[getter]
     fn resolved_symtab(&self) -> Option<crate::expr::PySerializedSymbolTable> {
         self.inner
