@@ -356,8 +356,8 @@ divergence flagged in §8.
 * **ENV_PARAMS (RFC 0010)** — v1 supports it (openjd-model 0.19.0,
   openjd-rs#684): decoding accepts it when `supported_extensions` names it,
   `create_job` acts on it, and the Job-side types, `check_environment_templates`,
-  `known_environment_statuses` and `Session.enter_environment(parameters=...)`
-  have no v0 counterpart. v0 does not support it: decoding a template that
+  `known_environment_statuses`, `EnvironmentParameterValues.environment_symbol_table`
+  and `is_environment_parameter_symbol` have no v0 counterpart. v0 does not support it: decoding a template that
   lists it raises `Unsupported extension names: ENV_PARAMS`, pinned in
   `test/openjd/model_v0/test_env_params_unsupported.py`. This is a deliberate
   divergence, since v0 is the reference that v1 replaces, so there is no

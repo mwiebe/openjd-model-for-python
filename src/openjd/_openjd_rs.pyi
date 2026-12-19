@@ -145,6 +145,7 @@ __all__ = [
     "escape_format_string",
     "evaluate_expression",
     "evaluate_let_bindings",
+    "is_environment_parameter_symbol",
     "job_parameter_type_expr_spec",
     "known_environment_statuses",
     "merge_job_parameter_definitions",
@@ -754,8 +755,10 @@ class EnvironmentParameterValues:
     ``values`` holds one entry per parameter, keyed by the bare parameter
     name and typed with the parameter's own expression type (``path``,
     ``list[path]``, ``int``, ...). PATH values are not path-mapped; a
-    RANGE_EXPR value is in canonical form. Pass it to
-    ``Session.enter_environment(parameters=...)``.
+    RANGE_EXPR value is in canonical form. A Session takes them in the
+    table it enters the Environment with: pass
+    ``environment_symbol_table(base=...)`` as
+    ``Session.enter_environment(resolved_symtab=...)``.
     """
 
     @property
@@ -781,6 +784,27 @@ class EnvironmentParameterValues:
         (``3.10`` is not ``3.1``), a STRING by code points, and a RANGE_EXPR
         by the integers it denotes. Document and Environment name are not
         compared.
+        """
+
+    def environment_symbol_table(
+        self, *, base: typing.Optional[SerializedSymbolTable] = None
+    ) -> SerializedSymbolTable:
+        r"""
+        The table a Session enters the Environment with (Template Schemas
+        §4.5): ``base`` without its ``Env.Param.*`` and ``Env.RawParam.*``
+        entries, plus ``Env.RawParam.<name>`` for every value and
+        ``Env.Param.<name>`` for every value that is not a PATH or
+        LIST[PATH], in name order. A PATH value is a ``string`` and a
+        LIST[PATH] value a ``list[string]``, under ``Env.RawParam`` only; the
+        Session binds their ``Env.Param``, path-mapped with its rules.
+
+        ``base`` is normally the Environment's own ``resolved_symtab``,
+        whose other symbols (``Job.Name``, ``Job.EnvNames``, ``Param.*``) the
+        Session needs: the table given to ``Session.enter_environment``
+        replaces the Environment's own, so with ``None`` they are lost.
+
+        Raises ``ValueError`` when ``values`` does not read, ``base`` is not a
+        JSON array, or the result has more than the symbol table entry cap.
         """
 
     def to_json_str(self) -> builtins.str:
@@ -2658,17 +2682,6 @@ class Session:
         meaning (document sizes, step and task counts) are ignored.
         """
 
-    def environment_parameters(
-        self, *, identifier: builtins.str
-    ) -> typing.Optional[EnvironmentParameterValues]:
-        r"""
-        ENV_PARAMS: the parameter values the entered Environment
-        ``identifier`` was entered with, or ``None`` when it is not entered
-        or was entered without values. Like ``environments_entered``, it is
-        refreshed when an action ends, so it is ``None`` while the
-        Environment's ``onEnter`` runs.
-        """
-
     def extend_path_mapping_rules(self, additional: typing.Sequence[PathMappingRule]) -> None:
         r"""
         Extend the session's path mapping rules with additional rules.
@@ -2694,31 +2707,33 @@ class Session:
         environment: Environment,
         identifier: typing.Optional[builtins.str] = None,
         resolved_symtab: typing.Optional[SerializedSymbolTable] = None,
-        parameters: typing.Optional[EnvironmentParameterValues] = None,
         os_env_vars: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> builtins.str:
         r"""
         Enter an environment. Non-blocking: returns the environment
         identifier once the onEnter action is running.
 
-        ENV_PARAMS: `parameters` is the Step's `environment_parameters`
-        entry for this Environment (`Step.environment_parameters_for`), or
-        `None`, which binds no Environment parameter symbols. Its values are
-        bound as `Env.Param.<name>` (PATH values and LIST[PATH] elements
-        path-mapped) and `Env.RawParam.<name>` (unmapped) for this
-        Environment's variables, actions, embedded files and its own wrap
-        hooks, and nothing else, and are kept until it is exited. The values are not checked against the
-        Environment's parameter definitions.
+        ENV_PARAMS: the Environment's parameter values travel in
+        `resolved_symtab` as `Env.RawParam.<name>` for every value and
+        `Env.Param.<name>` for every value that is not a PATH or LIST[PATH],
+        as `EnvironmentParameterValues.environment_symbol_table` writes them.
+        The session takes them out of the table and binds `Env.RawParam.<name>`
+        as sent, `Env.Param.<name>` as sent when it is sent, and otherwise
+        `Env.Param.<name>` as the PATH string (or each LIST[PATH] string)
+        path-mapped with the session's rules, for this Environment's
+        variables, actions, embedded files and its own wrap hooks, and
+        nothing else, and keeps them until it is exited. The values are not
+        checked against the Environment's parameter definitions.
 
         Raises `SessionError`, before anything is recorded, if the session
         isn't `READY`, if `identifier` is already entered, if a second
-        environment with a wrap hook is entered, if `parameters.environment`
-        is not the Environment's name, if `parameters.values` is not one
-        entry per bare parameter name of an Environment parameter type, or
-        if a PATH value or LIST[PATH] element is longer than path mapping's
-        limit. A failure after that, such as an environment variable that
-        doesn't resolve, fails the action; the environment still counts as
-        entered and must be exited.
+        environment with a wrap hook is entered, if the table's
+        `Env.RawParam.*` / `Env.Param.*` entries cannot be bound (among them
+        an `Env.Param.<name>` of type `path` or `list[path]`), or if a PATH
+        value or LIST[PATH] element is longer than path mapping's limit. A
+        failure after that, such as an environment variable that doesn't
+        resolve, fails the action; the environment still counts as entered
+        and must be exited.
 
         This one method covers openjd-sessions' `enter_environment` and
         `enter_environment_with_output`: it returns once the action is running,
@@ -2910,8 +2925,9 @@ class Step:
         ENV_PARAMS: the Step's effective Environment parameter values
         (Template Schemas §3.2.2), one entry for each Environment its Sessions
         enter that declares ``envParameterDefinitions``, in the order the
-        Sessions enter them. ``None`` when there is none. Pass an entry to
-        ``Session.enter_environment(parameters=...)``. Compare two Steps'
+        Sessions enter them. ``None`` when there is none. An entry's
+        ``environment_symbol_table(base=...)`` is the table to pass as
+        ``Session.enter_environment(resolved_symtab=...)``. Compare two Steps'
         values with ``environment_parameters_equal``, not with ``==``.
         """
 
@@ -5053,6 +5069,13 @@ def evaluate_let_bindings(
     for the budgets to bound every evaluation uniformly. The other
     ``CallerLimits`` fields have no meaning for a let binding and are
     ignored. Omitting it uses the spec-recommended defaults.
+    """
+
+def is_environment_parameter_symbol(name: builtins.str) -> builtins.bool:
+    r"""
+    Whether ``name`` starts ``Env.Param.`` or ``Env.RawParam.``: the names
+    ``EnvironmentParameterValues.environment_symbol_table`` writes and a
+    Session takes an Environment's parameter values from.
     """
 
 def job_parameter_type_expr_spec(type_name: builtins.str) -> typing.Optional[builtins.str]:

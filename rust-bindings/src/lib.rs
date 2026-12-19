@@ -264,6 +264,7 @@ fn openjd_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_merge_job_parameter_definitions, m)?)?;
     m.add_function(wrap_pyfunction!(py_check_environment_templates, m)?)?;
     m.add_function(wrap_pyfunction!(py_known_environment_statuses, m)?)?;
+    m.add_function(wrap_pyfunction!(py_is_environment_parameter_symbol, m)?)?;
     m.add_function(wrap_pyfunction!(py_evaluate_let_bindings, m)?)?;
 
     // Capability validation and standard-capability lookup

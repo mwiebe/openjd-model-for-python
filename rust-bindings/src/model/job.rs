@@ -230,8 +230,9 @@ impl PyStep {
     /// ENV_PARAMS: the Step's effective Environment parameter values
     /// (Template Schemas §3.2.2), one entry for each Environment its Sessions
     /// enter that declares ``envParameterDefinitions``, in the order the
-    /// Sessions enter them. ``None`` when there is none. Pass an entry to
-    /// ``Session.enter_environment(parameters=...)``. Compare two Steps'
+    /// Sessions enter them. ``None`` when there is none. An entry's
+    /// ``environment_symbol_table(base=...)`` is the table to pass as
+    /// ``Session.enter_environment(resolved_symtab=...)``. Compare two Steps'
     /// values with ``environment_parameters_equal``, not with ``==``.
     #[getter]
     fn environment_parameters(&self) -> Option<Vec<PyEnvironmentParameterValues>> {

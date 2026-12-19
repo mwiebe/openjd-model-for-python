@@ -10,7 +10,6 @@ use pyo3::types::PyDict;
 #[cfg(feature = "stub-gen")]
 use pyo3_stub_gen::derive::*;
 
-use openjd_model::job::EnvironmentParameterValues;
 use openjd_model::types::{JobParameterType, JobParameterValue, JobParameterValues};
 use openjd_model::types::{TaskParameterSet, TaskParameterType, TaskParameterValue};
 use openjd_sessions::action::ActionState;
@@ -22,7 +21,6 @@ use openjd_sessions::session::{Session, SessionConfig, SessionState};
 use super::errors::session_err_to_py;
 use super::types::{PyActionStatus, PySessionState};
 use crate::expr::expr_value::py_to_expr_value;
-use crate::model::env_params_job::PyEnvironmentParameterValues;
 use crate::model::job::PyEnvironment;
 use crate::model::job::PyStepScript;
 
@@ -128,9 +126,6 @@ struct StateSnapshot {
     files_directory: String,
     action_status: Option<ActionStatus>,
     environments_entered: Vec<String>,
-    /// ENV_PARAMS: the values each entered Environment that has them was
-    /// entered with, by identifier.
-    environment_parameters: HashMap<String, EnvironmentParameterValues>,
 }
 
 /// Lock a mutex, recovering the guard even if a previous holder panicked.
@@ -433,15 +428,6 @@ impl PySession {
         snap.state = session.state();
         snap.action_status = session.action_status();
         snap.environments_entered = session.environments_entered().to_vec();
-        snap.environment_parameters = session
-            .environments_entered()
-            .iter()
-            .filter_map(|id| {
-                session
-                    .environment_parameters(id)
-                    .map(|p| (id.clone(), p.clone()))
-            })
-            .collect();
     }
 
     /// The error for a call made while an action thread owns the session.
@@ -600,7 +586,6 @@ impl PySession {
             files_directory: String::new(),
             action_status: None,
             environments_entered: vec![],
-            environment_parameters: HashMap::new(),
         }));
         let snapshot_for_cb = snapshot.clone();
         let pending: PendingSlot = Arc::new(Mutex::new(None));
@@ -698,19 +683,6 @@ impl PySession {
         lock_recover(&self.snapshot).environments_entered.clone()
     }
 
-    /// ENV_PARAMS: the parameter values the entered Environment
-    /// ``identifier`` was entered with, or ``None`` when it is not entered
-    /// or was entered without values. Like ``environments_entered``, it is
-    /// refreshed when an action ends, so it is ``None`` while the
-    /// Environment's ``onEnter`` runs.
-    #[pyo3(signature = (*, identifier))]
-    fn environment_parameters(&self, identifier: &str) -> Option<PyEnvironmentParameterValues> {
-        lock_recover(&self.snapshot)
-            .environment_parameters
-            .get(identifier)
-            .map(|p| PyEnvironmentParameterValues { inner: p.clone() })
-    }
-
     /// Extend the session's path mapping rules with additional rules.
     ///
     /// When several rules match a path, the one whose source path has the
@@ -761,24 +733,27 @@ impl PySession {
     /// Enter an environment. Non-blocking: returns the environment
     /// identifier once the onEnter action is running.
     ///
-    /// ENV_PARAMS: `parameters` is the Step's `environment_parameters`
-    /// entry for this Environment (`Step.environment_parameters_for`), or
-    /// `None`, which binds no Environment parameter symbols. Its values are
-    /// bound as `Env.Param.<name>` (PATH values and LIST[PATH] elements
-    /// path-mapped) and `Env.RawParam.<name>` (unmapped) for this
-    /// Environment's variables, actions, embedded files and its own wrap
-    /// hooks, and nothing else, and are kept until it is exited. The values are not checked against the
-    /// Environment's parameter definitions.
+    /// ENV_PARAMS: the Environment's parameter values travel in
+    /// `resolved_symtab` as `Env.RawParam.<name>` for every value and
+    /// `Env.Param.<name>` for every value that is not a PATH or LIST[PATH],
+    /// as `EnvironmentParameterValues.environment_symbol_table` writes them.
+    /// The session takes them out of the table and binds `Env.RawParam.<name>`
+    /// as sent, `Env.Param.<name>` as sent when it is sent, and otherwise
+    /// `Env.Param.<name>` as the PATH string (or each LIST[PATH] string)
+    /// path-mapped with the session's rules, for this Environment's
+    /// variables, actions, embedded files and its own wrap hooks, and
+    /// nothing else, and keeps them until it is exited. The values are not
+    /// checked against the Environment's parameter definitions.
     ///
     /// Raises `SessionError`, before anything is recorded, if the session
     /// isn't `READY`, if `identifier` is already entered, if a second
-    /// environment with a wrap hook is entered, if `parameters.environment`
-    /// is not the Environment's name, if `parameters.values` is not one
-    /// entry per bare parameter name of an Environment parameter type, or
-    /// if a PATH value or LIST[PATH] element is longer than path mapping's
-    /// limit. A failure after that, such as an environment variable that
-    /// doesn't resolve, fails the action; the environment still counts as
-    /// entered and must be exited.
+    /// environment with a wrap hook is entered, if the table's
+    /// `Env.RawParam.*` / `Env.Param.*` entries cannot be bound (among them
+    /// an `Env.Param.<name>` of type `path` or `list[path]`), or if a PATH
+    /// value or LIST[PATH] element is longer than path mapping's limit. A
+    /// failure after that, such as an environment variable that doesn't
+    /// resolve, fails the action; the environment still counts as entered
+    /// and must be exited.
     ///
     /// This one method covers openjd-sessions' `enter_environment` and
     /// `enter_environment_with_output`: it returns once the action is running,
@@ -787,14 +762,13 @@ impl PySession {
     ///
     /// Waits for the action thread, which logs through Python's `logging`,
     /// so don't call it while holding a lock that a logging handler takes.
-    #[pyo3(signature = (*, environment, identifier=None, resolved_symtab=None, parameters=None, os_env_vars=None))]
+    #[pyo3(signature = (*, environment, identifier=None, resolved_symtab=None, os_env_vars=None))]
     fn enter_environment(
         &self,
         py: Python<'_>,
         environment: &PyEnvironment,
         identifier: Option<String>,
         resolved_symtab: Option<&crate::expr::PySerializedSymbolTable>,
-        parameters: Option<&PyEnvironmentParameterValues>,
         os_env_vars: Option<HashMap<String, String>>,
     ) -> PyResult<String> {
         let env = environment.inner.clone();
@@ -815,13 +789,11 @@ impl PySession {
         // builds the table from the session's job parameter values
         // (openjd-rs#632). The exit then reuses the table the entry used.
         let resolved = resolved_symtab.map(|st| st.inner.clone());
-        let parameters = parameters.map(|p| p.inner.clone());
 
         self.dispatch(py, &[SessionState::Ready], move |rt, session| {
             rt.block_on(session.enter_environment(
                 &env,
                 resolved.as_ref(),
-                parameters.as_ref(),
                 Some(&env_id),
                 os_env_vars.as_ref(),
             ))

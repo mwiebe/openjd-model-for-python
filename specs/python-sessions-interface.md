@@ -44,11 +44,10 @@ The `openjd-sessions` crate provides:
 
 Key methods on `Session`:
 - `with_config(SessionConfig)` — constructor
-- `enter_environment(env, resolved_symtab, parameters, identifier, os_env_vars)` — async
+- `enter_environment(env, resolved_symtab, identifier, os_env_vars)` — async
 - `enter_environment_with_output(...)` — the same, also returning the action's stdout;
   not bound: the binding's `enter_environment` returns once the action is running, and
   output reaches Python through `logging` and `action_status`, so it covers both
-- `environment_parameters(identifier)` — the values an entered Environment was entered with
 - `exit_environment(identifier, resolved_symtab, keep_running, os_env_vars)` — async
 - `run_task(script, task_params, resolved_symtab, os_env_vars)` — async
 - `run_subprocess(command, args, timeout, os_env_vars, ...)` — async
@@ -120,9 +119,6 @@ class Session:
     action_status: Optional[ActionStatus]
     environments_entered: list[str]
 
-    # ENV_PARAMS: the values an entered environment was entered with, or None
-    def environment_parameters(self, *, identifier: str) -> Optional[EnvironmentParameterValues]: ...
-
     def extend_path_mapping_rules(self, additional: list[PathMappingRule]) -> None: ...
 
     # Environment lifecycle (non-blocking — returns once the action is running)
@@ -132,7 +128,6 @@ class Session:
         environment: Environment,
         identifier: Optional[str] = None,
         resolved_symtab: Optional[SerializedSymbolTable] = None,
-        parameters: Optional[EnvironmentParameterValues] = None,
         os_env_vars: Optional[dict[str, str]] = None,
     ) -> str: ...
 
@@ -295,27 +290,31 @@ parameter values, so an Environment Template with wrap hooks that wraps a
 Job Environment needs one: build it with
 `create_environment(env_template, job_parameter_values=...)`.
 
-`enter_environment(parameters=...)` takes the Step's ENV_PARAMS values for
-the Environment, `step.environment_parameters_for(document=..., environment=...)`
-(openjd-rs#683 in openjd-sessions 0.13.0). The session binds each value as
-`Env.Param.<name>`, a PATH value or LIST[PATH] element path-mapped, and
-`Env.RawParam.<name>`, unmapped, for the Environment's variables, actions,
-embedded files and its own wrap hooks, and nothing else, and keeps them until the Environment is
-exited, so `onExit` sees them too. `environment_parameters(identifier=...)`
-returns them once the `onEnter` action has ended, as `environments_entered`
-lists the Environment only then; while `onEnter` runs it returns `None`.
+ENV_PARAMS values travel in the table given as `resolved_symtab`:
+`Env.RawParam.<name>` for every value and
+`Env.Param.<name>` for every value that is not a PATH or LIST[PATH], as
+`EnvironmentParameterValues.environment_symbol_table(base=...)` writes it for
+`step.environment_parameters_for(document=..., environment=...)`. The
+session takes those entries out of the table and binds `Env.RawParam.<name>`
+as sent, `Env.Param.<name>` as sent when it is sent, and otherwise
+`Env.Param.<name>` as the PATH string, or each LIST[PATH] string, path-mapped
+with the session's rules. It binds them for the Environment's variables,
+actions, embedded files and its own wrap hooks, and nothing else, and keeps
+them until the Environment is exited, so `onExit` sees them too and ignores
+those entries of the exit table.
 
-As openjd-sessions does, the session checks the form of `parameters` but not
-the values against the Environment's parameter definitions, nor `document`.
-It raises `SessionError` before anything is recorded, and the Environment is
-not entered, when `parameters.environment` is not the Environment's name
-(`Environment 'Other': invalid Environment parameter values: the values are
-for Environment 'Lic'.`), when `parameters.values` is not one entry per bare
-parameter name of an Environment parameter type (`... parameter 'Seats'
-appears more than once.`), and when a PATH value or LIST[PATH] element is
-longer than path mapping's 32,768-byte limit. Without `parameters`, the session binds no `Env.Param.*`, so
-an action that reads one fails with `Undefined variable: 'Env.Param.<name>'`. The pure-Python `openjd.sessions.Session`
-has no ENV_PARAMS.
+As openjd-sessions does, the session checks the form of those entries but not
+the values against the Environment's parameter definitions. It raises
+`SessionError` before anything is recorded, and the Environment is not
+entered, when they cannot be bound: for example an `Env.RawParam.Seats` sent
+twice (`Environment 'Lic': invalid Environment parameter values:
+'Env.RawParam.Seats' appears more than once.`), an `Env.Param.<name>` of type
+`path` or `list[path]`, which the session must map itself, or an
+`Env.Param.<name>` without its `Env.RawParam.<name>`. It also raises when a
+PATH value or LIST[PATH] element is longer than path mapping's 32,768-byte
+limit. Without the entries, the session binds no `Env.Param.*`, so an action
+that reads one fails with `Undefined variable: 'Env.Param.<name>'`. The
+pure-Python `openjd.sessions.Session` has no ENV_PARAMS.
 
 A CHUNK[INT] task value must be a `RangeExpr` or a string in
 range-expression form. The session binds `Task.Param.<name>` and

@@ -58,6 +58,7 @@ from openjd._openjd_rs import (
     StepEnvironmentStatuses,
     SubmissionWarning,
     SupersedingEnvironment,
+    is_environment_parameter_symbol,
 )
 
 __all__ = (
@@ -99,4 +100,5 @@ __all__ = (
     "SubmissionWarning",
     "SupersedingEnvironment",
     "TaskChunksDefinition",
+    "is_environment_parameter_symbol",
 )

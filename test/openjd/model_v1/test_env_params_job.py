@@ -40,9 +40,10 @@ from openjd.model._v1.job import (
     EnvironmentScope,
     EnvironmentStatus,
     HostRequirementKind,
+    is_environment_parameter_symbol,
 )
 from openjd.model._v1.template import AttachedEnvironmentTemplate, TemplateAttributeRequirement
-from openjd.expr import FormatString
+from openjd.expr import FormatString, SerializedSymbolTable
 
 _EXTS = ["EXPR", "ENV_PARAMS"]
 
@@ -607,6 +608,103 @@ class TestJobSideTypes:
         assert repr(values) == (
             'EnvironmentParameterValues(document=Document.job_template(), environment="Lic")'
         )
+
+    def test_environment_symbol_table_writes_raw_param_for_every_value(self) -> None:
+        # Env.RawParam for every value, Env.Param for every value but a PATH
+        # or LIST[PATH], which is a string or list[string] under Env.RawParam
+        # only; base's other entries are kept and its Env.* entries replaced.
+        values = EnvironmentParameterValues(
+            document=_JT,
+            environment="E",
+            values=SerializedSymbolTable.from_json_str(
+                json.dumps(
+                    [
+                        {"name": "Dir", "type": "path", "value": "/src/a"},
+                        {"name": "Dirs", "type": "list[path]", "value": ["/src/b", "c"]},
+                        {"name": "Seats", "type": "int", "value": "4"},
+                    ]
+                )
+            ),
+        )
+        base = SerializedSymbolTable.from_json_str(
+            json.dumps(
+                [
+                    {"name": "Env.Param.Old", "type": "int", "value": "1"},
+                    {"name": "Env.RawParam.Old", "type": "int", "value": "1"},
+                    {"name": "Job.Name", "type": "string", "value": "J"},
+                ]
+            )
+        )
+        expected_values = [
+            {"name": "Env.Param.Seats", "type": "int", "value": "4"},
+            {"name": "Env.RawParam.Dir", "type": "string", "value": "/src/a"},
+            {"name": "Env.RawParam.Dirs", "type": "list[string]", "value": ["/src/b", "c"]},
+            {"name": "Env.RawParam.Seats", "type": "int", "value": "4"},
+        ]
+        assert json.loads(values.environment_symbol_table(base=base).to_json_str()) == [
+            *expected_values,
+            {"name": "Job.Name", "type": "string", "value": "J"},
+        ]
+        assert json.loads(values.environment_symbol_table().to_json_str()) == expected_values
+        assert json.loads(values.environment_symbol_table(base=None).to_json_str()) == (
+            expected_values
+        )
+
+    def test_environment_symbol_table_of_a_step_keeps_the_environment_table(self) -> None:
+        job = create_job(job_template=_job_template(), job_parameter_values={})
+        assert job.job_environments is not None
+        env = job.job_environments[0]
+        values = job.steps[0].environment_parameters_for(document=_JT, environment="Lic")
+        assert values is not None and env.resolved_symtab is not None
+        table = values.environment_symbol_table(base=env.resolved_symtab)
+        assert json.loads(table.to_json_str()) == sorted(
+            [
+                *json.loads(env.resolved_symtab.to_json_str()),
+                {"name": "Env.Param.Scale", "type": "float", "value": "1.50"},
+                {"name": "Env.Param.Seats", "type": "int", "value": "4"},
+                {"name": "Env.RawParam.Scale", "type": "float", "value": "1.50"},
+                {"name": "Env.RawParam.Seats", "type": "int", "value": "4"},
+            ],
+            key=lambda entry: entry["name"],
+        )
+
+    def test_environment_symbol_table_errors(self) -> None:
+        job = create_job(job_template=_job_template(), job_parameter_values={})
+        values = job.steps[0].environment_parameters_for(document=_JT, environment="Lic")
+        assert values is not None
+        with pytest.raises(ValueError) as excinfo:
+            values.environment_symbol_table(base=SerializedSymbolTable.from_json_str("{}"))
+        assert str(excinfo.value) == "SerializedSymbolTable: expected JSON array"
+        unreadable = EnvironmentParameterValues(
+            document=_JT,
+            environment="Lic",
+            values=SerializedSymbolTable.from_json_str('[{"name": "Seats", "value": "1"}]'),
+        )
+        with pytest.raises(ValueError) as excinfo:
+            unreadable.environment_symbol_table()
+        assert str(excinfo.value) == "SerializedSymbolTable: missing 'type' field"
+        with pytest.raises(TypeError) as type_error:
+            values.environment_symbol_table(None)  # type: ignore[misc]
+        assert str(type_error.value) == (
+            "EnvironmentParameterValues.environment_symbol_table() takes 0 positional "
+            "arguments but 1 was given"
+        )
+
+    @pytest.mark.parametrize(
+        "name, expected",
+        [
+            ("Env.Param.X", True),
+            ("Env.RawParam.X", True),
+            ("Env.Param.", True),
+            ("Env.Param", False),
+            ("Env.Other.X", False),
+            ("Param.X", False),
+            ("RawParam.X", False),
+            ("env.param.X", False),
+        ],
+    )
+    def test_is_environment_parameter_symbol(self, name: str, expected: bool) -> None:
+        assert is_environment_parameter_symbol(name) is expected
 
     def test_environment_parameter_values_needs_its_document(self) -> None:
         # openjd-model's fields are all required: an Environment name is

@@ -9,7 +9,8 @@
 //! EnvironmentParameterValues, StepEnvironmentStatuses,
 //! StepEnvironmentStatus, SupersedingEnvironment, OptionalEntryNotFound,
 //! EnvironmentStatus, EnvironmentScope, DiscardedHostRequirement,
-//! HostRequirementKind}` and `openjd_model::{check_environment_templates,
+//! HostRequirementKind}`, `openjd_model::job::is_environment_parameter_symbol`
+//! and `openjd_model::{check_environment_templates,
 //! known_environment_statuses}`.
 
 use pyo3::prelude::*;
@@ -206,8 +207,10 @@ impl PyEnvironmentRef {
 /// ``values`` holds one entry per parameter, keyed by the bare parameter
 /// name and typed with the parameter's own expression type (``path``,
 /// ``list[path]``, ``int``, ...). PATH values are not path-mapped; a
-/// RANGE_EXPR value is in canonical form. Pass it to
-/// ``Session.enter_environment(parameters=...)``.
+/// RANGE_EXPR value is in canonical form. A Session takes them in the
+/// table it enters the Environment with: pass
+/// ``environment_symbol_table(base=...)`` as
+/// ``Session.enter_environment(resolved_symtab=...)``.
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
 #[pyclass(
     module = "openjd.model._v1.job",
@@ -267,6 +270,32 @@ impl PyEnvironmentParameterValues {
         self.inner.values_equal(&other.inner)
     }
 
+    /// The table a Session enters the Environment with (Template Schemas
+    /// §4.5): ``base`` without its ``Env.Param.*`` and ``Env.RawParam.*``
+    /// entries, plus ``Env.RawParam.<name>`` for every value and
+    /// ``Env.Param.<name>`` for every value that is not a PATH or
+    /// LIST[PATH], in name order. A PATH value is a ``string`` and a
+    /// LIST[PATH] value a ``list[string]``, under ``Env.RawParam`` only; the
+    /// Session binds their ``Env.Param``, path-mapped with its rules.
+    ///
+    /// ``base`` is normally the Environment's own ``resolved_symtab``,
+    /// whose other symbols (``Job.Name``, ``Job.EnvNames``, ``Param.*``) the
+    /// Session needs: the table given to ``Session.enter_environment``
+    /// replaces the Environment's own, so with ``None`` they are lost.
+    ///
+    /// Raises ``ValueError`` when ``values`` does not read, ``base`` is not a
+    /// JSON array, or the result has more than the symbol table entry cap.
+    #[pyo3(signature = (*, base=None))]
+    fn environment_symbol_table(
+        &self,
+        base: Option<&PySerializedSymbolTable>,
+    ) -> PyResult<PySerializedSymbolTable> {
+        self.inner
+            .environment_symbol_table(base.map(|b| &b.inner))
+            .map(|inner| PySerializedSymbolTable { inner })
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    }
+
     /// The JSON transport form, ``{"document": {...}, "environment": ...,
     /// "values": [...]}``.
     fn to_json_str(&self) -> PyResult<String> {
@@ -307,6 +336,19 @@ impl PyEnvironmentParameterValues {
         let args = PyTuple::new(py, [json])?;
         Ok((from_json, args.unbind()))
     }
+}
+
+/// Whether ``name`` starts ``Env.Param.`` or ``Env.RawParam.``: the names
+/// ``EnvironmentParameterValues.environment_symbol_table`` writes and a
+/// Session takes an Environment's parameter values from.
+#[cfg_attr(
+    feature = "stub-gen",
+    gen_stub_pyfunction(module = "openjd._openjd_rs")
+)]
+#[pyfunction(name = "is_environment_parameter_symbol")]
+#[pyo3(signature = (name))]
+pub(crate) fn py_is_environment_parameter_symbol(name: &str) -> bool {
+    openjd_model::job::is_environment_parameter_symbol(name)
 }
 
 // ── DiscardedHostRequirement ──
