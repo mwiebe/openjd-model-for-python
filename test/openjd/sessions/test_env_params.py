@@ -3,7 +3,7 @@
 
 """Entering an Environment with a Step's ``ENV_PARAMS`` values (RFC 0010).
 
-The values travel in the table given to ``Session.enter_environment`` as
+The values travel in the symbol table given to ``Session.enter_environment`` as
 ``resolved_symtab``: ``Env.RawParam.<name>`` for every value and
 ``Env.Param.<name>`` for every value that is not a PATH or LIST[PATH], as
 ``EnvironmentParameterValues.environment_symbol_table`` writes them. The
@@ -90,7 +90,10 @@ def _job(out: Path) -> Any:
                     }
                 },
             },
-            {"name": "Other", "variables": {"A": "b"}},
+            {
+                "name": "Other",
+                "script": {"actions": {"onEnter": _writer(out, "other", "{{Job.Name}}")}},
+            },
         ],
         "steps": [
             {
@@ -124,7 +127,7 @@ def _table(entries: list[dict[str, Any]]) -> SerializedSymbolTable:
 
 
 def _entered_table(job: Any, environment: int = 0) -> SerializedSymbolTable:
-    """The table the Step enters Job Environment ``environment`` with."""
+    """The symbol table the Step enters Job Environment ``environment`` with."""
     env = job.job_environments[environment]
     values = job.steps[0].environment_parameters_for(document=_JT, environment=env.name)
     assert values is not None
@@ -156,7 +159,7 @@ def test_the_values_are_bound_until_the_environment_is_exited(tmp_path: Path) ->
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX source paths map to POSIX paths")
-def test_a_table_with_both_names_for_a_value_is_bound_as_given(tmp_path: Path) -> None:
+def test_a_symbol_table_with_both_names_for_a_value_is_bound_as_given(tmp_path: Path) -> None:
     # A producer other than environment_symbol_table writes the same form:
     # the session uses Env.Param and Env.RawParam of a non-PATH value as sent.
     out = tmp_path / "out.txt"
@@ -179,14 +182,43 @@ def test_a_table_with_both_names_for_a_value_is_bound_as_given(tmp_path: Path) -
         session.cleanup()
 
 
-def test_an_environment_without_parameters_enters_with_its_own_table(tmp_path: Path) -> None:
-    job = _job(tmp_path / "out.txt")
+def test_an_environment_without_parameters_enters_with_its_own_symbol_table(tmp_path: Path) -> None:
+    out = tmp_path / "out.txt"
+    job = _job(out)
+    assert job.steps[0].environment_parameters_for(document=_JT, environment="Other") is None
     session = _session(tmp_path)
     try:
         identifier = session.enter_environment(environment=job.job_environments[1])
         _settle(session)
         _assert_succeeded(session)
         assert session.environments_entered == [identifier]
+        assert out.read_text() == "other|J\n"
+    finally:
+        session.cleanup()
+
+
+def test_exit_ignores_the_values_in_its_own_symbol_table(tmp_path: Path) -> None:
+    out = tmp_path / "out.txt"
+    job = _job(out)
+    session = _session(tmp_path)
+    try:
+        identifier = session.enter_environment(
+            environment=job.job_environments[0], resolved_symtab=_entered_table(job)
+        )
+        _settle(session)
+        _assert_succeeded(session)
+        session.exit_environment(
+            identifier=identifier,
+            resolved_symtab=_table(
+                [
+                    {"name": "Env.Param.Seats", "type": "int", "value": "99"},
+                    {"name": "Env.RawParam.Seats", "type": "int", "value": "99"},
+                ]
+            ),
+        )
+        _settle(session)
+        _assert_succeeded(session)
+        assert out.read_text().splitlines()[-1] == "exit|4"
     finally:
         session.cleanup()
 
@@ -419,7 +451,14 @@ def test_values_are_not_checked_against_the_definitions(tmp_path: Path) -> None:
                 _raw("Dirs", "list[string]", ["/src/b"]),
             ],
         ),
-        (1, [_raw("X", "int", "1"), _param("X", "int", "1")]),
+        (
+            1,
+            [
+                _raw("X", "int", "1"),
+                _param("X", "int", "1"),
+                {"name": "Job.Name", "type": "string", "value": "J"},
+            ],
+        ),
     ]
     for environment, entries in cases:
         env = job.job_environments[environment]
@@ -432,7 +471,7 @@ def test_values_are_not_checked_against_the_definitions(tmp_path: Path) -> None:
             _assert_succeeded(session)
         finally:
             session.cleanup()
-    assert out.read_text() == "enter|many|/dst/a|/src/a|/dst/b|/src/b|many\n"
+    assert out.read_text() == "enter|many|/dst/a|/src/a|/dst/b|/src/b|many\nother|J\n"
 
 
 def test_enter_environment_takes_no_parameters_argument(tmp_path: Path) -> None:

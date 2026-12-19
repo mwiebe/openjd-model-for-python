@@ -231,7 +231,7 @@ impl PyStep {
     /// (Template Schemas §3.2.2), one entry for each Environment its Sessions
     /// enter that declares ``envParameterDefinitions``, in the order the
     /// Sessions enter them. ``None`` when there is none. An entry's
-    /// ``environment_symbol_table(base=...)`` is the table to pass as
+    /// ``environment_symbol_table(base=...)`` is the symbol table to pass as
     /// ``Session.enter_environment(resolved_symtab=...)``. Compare two Steps'
     /// values with ``environment_parameters_equal``, not with ``==``.
     #[getter]

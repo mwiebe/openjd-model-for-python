@@ -290,18 +290,25 @@ parameter values, so an Environment Template with wrap hooks that wraps a
 Job Environment needs one: build it with
 `create_environment(env_template, job_parameter_values=...)`.
 
-ENV_PARAMS values travel in the table given as `resolved_symtab`:
-`Env.RawParam.<name>` for every value and
-`Env.Param.<name>` for every value that is not a PATH or LIST[PATH], as
+ENV_PARAMS values travel in the symbol table given as `resolved_symtab`:
+`Env.RawParam.<name>` for every value and `Env.Param.<name>` for every value
+that is not a PATH or LIST[PATH], as
 `EnvironmentParameterValues.environment_symbol_table(base=...)` writes it for
-`step.environment_parameters_for(document=..., environment=...)`. The
-session takes those entries out of the table and binds `Env.RawParam.<name>`
-as sent, `Env.Param.<name>` as sent when it is sent, and otherwise
+`step.environment_parameters_for(document=..., environment=...)`. The session
+takes those entries out of the symbol table and binds `Env.RawParam.<name>` as
+sent, `Env.Param.<name>` as sent when it is sent, and otherwise
 `Env.Param.<name>` as the PATH string, or each LIST[PATH] string, path-mapped
-with the session's rules. It binds them for the Environment's variables,
-actions, embedded files and its own wrap hooks, and nothing else, and keeps
-them until the Environment is exited, so `onExit` sees them too and ignores
-those entries of the exit table.
+with the session's rules. It binds the values it takes at enter for the
+Environment's variables, actions, embedded files and its own wrap hooks, and
+nothing else, and keeps them until the Environment is exited, so `onExit` sees
+them too and ignores those entries of the exit symbol table. (`run_task` binds
+whatever its own `resolved_symtab` holds, so a caller that passes it a symbol
+table with `Env.*` entries makes them visible to the Task.) The session knows
+no Environment parameter's type, so a caller that builds the symbol table
+itself must send a PATH or LIST[PATH] value under `Env.RawParam` only, since
+under both names it is bound unmapped, and any other value under both, since a
+STRING or LIST[STRING] under `Env.RawParam` only is path-mapped. Neither
+mistake can be detected.
 
 As openjd-sessions does, the session checks the form of those entries but not
 the values against the Environment's parameter definitions. It raises

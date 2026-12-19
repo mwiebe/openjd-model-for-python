@@ -208,7 +208,7 @@ impl PyEnvironmentRef {
 /// name and typed with the parameter's own expression type (``path``,
 /// ``list[path]``, ``int``, ...). PATH values are not path-mapped; a
 /// RANGE_EXPR value is in canonical form. A Session takes them in the
-/// table it enters the Environment with: pass
+/// symbol table it enters the Environment with: pass
 /// ``environment_symbol_table(base=...)`` as
 /// ``Session.enter_environment(resolved_symtab=...)``.
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass(module = "openjd._openjd_rs"))]
@@ -270,17 +270,18 @@ impl PyEnvironmentParameterValues {
         self.inner.values_equal(&other.inner)
     }
 
-    /// The table a Session enters the Environment with (Template Schemas
+    /// The symbol table a Session enters the Environment with (Template Schemas
     /// §4.5): ``base`` without its ``Env.Param.*`` and ``Env.RawParam.*``
     /// entries, plus ``Env.RawParam.<name>`` for every value and
     /// ``Env.Param.<name>`` for every value that is not a PATH or
-    /// LIST[PATH], in name order. A PATH value is a ``string`` and a
-    /// LIST[PATH] value a ``list[string]``, under ``Env.RawParam`` only; the
-    /// Session binds their ``Env.Param``, path-mapped with its rules.
+    /// LIST[PATH], the whole symbol table sorted by name. A PATH value is a
+    /// ``string`` and a LIST[PATH] value a ``list[string]``, under
+    /// ``Env.RawParam`` only; the Session binds their ``Env.Param``,
+    /// path-mapped with its rules.
     ///
     /// ``base`` is normally the Environment's own ``resolved_symtab``,
     /// whose other symbols (``Job.Name``, ``Job.EnvNames``, ``Param.*``) the
-    /// Session needs: the table given to ``Session.enter_environment``
+    /// Session needs: the symbol table given to ``Session.enter_environment``
     /// replaces the Environment's own, so with ``None`` they are lost.
     ///
     /// Raises ``ValueError`` when ``values`` does not read, ``base`` is not a

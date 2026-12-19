@@ -1122,7 +1122,7 @@ text it was written with (`"1.50"`), and a RANGE_EXPR value is its canonical
 form. It pickles through its JSON form; `from_json_str` raises `ValueError`
 for text it cannot read.
 
-A Session takes an Environment's values in the table it enters the
+A Session takes an Environment's values in the symbol table it enters the
 Environment with (Template Schemas §4.5), as openjd-model's
 `EnvironmentParameterValues::environment_symbol_table` writes it:
 
@@ -1132,27 +1132,29 @@ session.enter_environment(environment=env, resolved_symtab=table)
 is_environment_parameter_symbol("Env.RawParam.Dir")  # True; openjd.model._v1.job
 ```
 
-The table is `base` without its `Env.Param.*` and `Env.RawParam.*` entries,
-plus `Env.RawParam.<name>` for every value and `Env.Param.<name>` for every
-value that is not a PATH or LIST[PATH], in name order. A PATH value is a
-`string` and a LIST[PATH] value a `list[string]`, under `Env.RawParam` only,
-and the Session binds `Env.Param.<name>` path-mapped with its rules. For an
-INT `Seats` of 4 and a PATH `Dir` of `/src/a`:
+The symbol table is `base` without its `Env.Param.*` and `Env.RawParam.*`
+entries, plus `Env.RawParam.<name>` for every value and `Env.Param.<name>` for
+every value that is not a PATH or LIST[PATH], the whole symbol table sorted by
+name. A PATH value is a `string` and a LIST[PATH] value a `list[string]`,
+under `Env.RawParam` only, and the Session binds `Env.Param.<name>`
+path-mapped with its rules. For an INT `Seats` of 4 and a PATH `Dir` of
+`/src/a`, on a `base` holding only `Job.Name`:
 
 ```
 [{"name": "Env.Param.Seats", "type": "int", "value": "4"},
  {"name": "Env.RawParam.Dir", "type": "string", "value": "/src/a"},
- {"name": "Env.RawParam.Seats", "type": "int", "value": "4"}, ...base]
+ {"name": "Env.RawParam.Seats", "type": "int", "value": "4"},
+ {"name": "Job.Name", "type": "string", "value": "J"}]
 ```
 
-`base` is normally the Environment's own `resolved_symtab`: the table given
-to `Session.enter_environment` replaces the Environment's own, so with
+`base` is normally the Environment's own `resolved_symtab`: the symbol table
+given to `Session.enter_environment` replaces the Environment's own, so with
 `base=None` its `Job.Name`, `Job.EnvNames` and `Param.*` are lost. It raises
 `ValueError` when `values` does not read, `base` is not a JSON array, or the
 result has more entries than the symbol table cap.
 `is_environment_parameter_symbol(name)` is whether `name` starts
-`Env.Param.` or `Env.RawParam.`, the names the table carries the values
-under.
+`Env.Param.` or `Env.RawParam.`, the names the symbol table carries the
+values under.
 
 `step.enters_same_job_environments(other)` and
 `step.environment_parameters_equal(other)` are the two tests a scheduler

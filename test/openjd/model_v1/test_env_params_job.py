@@ -650,7 +650,7 @@ class TestJobSideTypes:
             expected_values
         )
 
-    def test_environment_symbol_table_of_a_step_keeps_the_environment_table(self) -> None:
+    def test_environment_symbol_table_of_a_step_keeps_the_environments_symbol_table(self) -> None:
         job = create_job(job_template=_job_template(), job_parameter_values={})
         assert job.job_environments is not None
         env = job.job_environments[0]
@@ -683,6 +683,14 @@ class TestJobSideTypes:
         with pytest.raises(ValueError) as excinfo:
             unreadable.environment_symbol_table()
         assert str(excinfo.value) == "SerializedSymbolTable: missing 'type' field"
+        over_cap = SerializedSymbolTable.from_json_str(
+            json.dumps([{"name": f"A{i}", "type": "int", "value": "1"} for i in range(100_001)])
+        )
+        with pytest.raises(ValueError) as excinfo:
+            values.environment_symbol_table(base=over_cap)
+        assert str(excinfo.value) == (
+            "SerializedSymbolTable: too many entries (100001); maximum is 100000"
+        )
         with pytest.raises(TypeError) as type_error:
             values.environment_symbol_table(None)  # type: ignore[misc]
         assert str(type_error.value) == (

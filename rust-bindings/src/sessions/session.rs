@@ -735,19 +735,25 @@ impl PySession {
     ///
     /// ENV_PARAMS: the Environment's parameter values travel in
     /// `resolved_symtab` as `Env.RawParam.<name>` for every value and
-    /// `Env.Param.<name>` for every value that is not a PATH or LIST[PATH],
-    /// as `EnvironmentParameterValues.environment_symbol_table` writes them.
-    /// The session takes them out of the table and binds `Env.RawParam.<name>`
-    /// as sent, `Env.Param.<name>` as sent when it is sent, and otherwise
-    /// `Env.Param.<name>` as the PATH string (or each LIST[PATH] string)
-    /// path-mapped with the session's rules, for this Environment's
-    /// variables, actions, embedded files and its own wrap hooks, and
-    /// nothing else, and keeps them until it is exited. The values are not
+    /// `Env.Param.<name>` for every value that is not a PATH or LIST[PATH], as
+    /// `EnvironmentParameterValues.environment_symbol_table` writes them. The
+    /// session takes them out of the symbol table and binds
+    /// `Env.RawParam.<name>` as sent, `Env.Param.<name>` as sent when it is
+    /// sent, and otherwise `Env.Param.<name>` as the PATH string (or each
+    /// LIST[PATH] string) path-mapped with the session's rules, for this
+    /// Environment's variables, actions, embedded files and its own wrap hooks,
+    /// and nothing else, and keeps them until it is exited. The values are not
     /// checked against the Environment's parameter definitions.
+    ///
+    /// The session knows no Environment parameter's type, so a caller that
+    /// builds the symbol table itself must send a PATH or LIST[PATH] value
+    /// under `Env.RawParam` only (under both names it is bound unmapped) and
+    /// any other value under both (a STRING or LIST[STRING] under
+    /// `Env.RawParam` only is path-mapped); neither mistake can be detected.
     ///
     /// Raises `SessionError`, before anything is recorded, if the session
     /// isn't `READY`, if `identifier` is already entered, if a second
-    /// environment with a wrap hook is entered, if the table's
+    /// environment with a wrap hook is entered, if the symbol table's
     /// `Env.RawParam.*` / `Env.Param.*` entries cannot be bound (among them
     /// an `Env.Param.<name>` of type `path` or `list[path]`), or if a PATH
     /// value or LIST[PATH] element is longer than path mapping's limit. A
@@ -809,6 +815,10 @@ impl PySession {
     /// `READY_ENDING`, if `identifier` isn't entered, or if it isn't the
     /// most recently entered environment. A failure after that fails the
     /// action, and the environment still counts as exited.
+    ///
+    /// ENV_PARAMS: `onExit` binds the `Env.Param.*` / `Env.RawParam.*` values
+    /// the environment was entered with, and ignores those entries of
+    /// `resolved_symtab`.
     ///
     /// Waits for the action thread, which logs through Python's `logging`,
     /// so don't call it while holding a lock that a logging handler takes.

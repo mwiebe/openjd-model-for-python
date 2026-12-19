@@ -756,7 +756,7 @@ class EnvironmentParameterValues:
     name and typed with the parameter's own expression type (``path``,
     ``list[path]``, ``int``, ...). PATH values are not path-mapped; a
     RANGE_EXPR value is in canonical form. A Session takes them in the
-    table it enters the Environment with: pass
+    symbol table it enters the Environment with: pass
     ``environment_symbol_table(base=...)`` as
     ``Session.enter_environment(resolved_symtab=...)``.
     """
@@ -790,17 +790,18 @@ class EnvironmentParameterValues:
         self, *, base: typing.Optional[SerializedSymbolTable] = None
     ) -> SerializedSymbolTable:
         r"""
-        The table a Session enters the Environment with (Template Schemas
+        The symbol table a Session enters the Environment with (Template Schemas
         §4.5): ``base`` without its ``Env.Param.*`` and ``Env.RawParam.*``
         entries, plus ``Env.RawParam.<name>`` for every value and
         ``Env.Param.<name>`` for every value that is not a PATH or
-        LIST[PATH], in name order. A PATH value is a ``string`` and a
-        LIST[PATH] value a ``list[string]``, under ``Env.RawParam`` only; the
-        Session binds their ``Env.Param``, path-mapped with its rules.
+        LIST[PATH], the whole symbol table sorted by name. A PATH value is a
+        ``string`` and a LIST[PATH] value a ``list[string]``, under
+        ``Env.RawParam`` only; the Session binds their ``Env.Param``,
+        path-mapped with its rules.
 
         ``base`` is normally the Environment's own ``resolved_symtab``,
         whose other symbols (``Job.Name``, ``Job.EnvNames``, ``Param.*``) the
-        Session needs: the table given to ``Session.enter_environment``
+        Session needs: the symbol table given to ``Session.enter_environment``
         replaces the Environment's own, so with ``None`` they are lost.
 
         Raises ``ValueError`` when ``values`` does not read, ``base`` is not a
@@ -2715,19 +2716,25 @@ class Session:
 
         ENV_PARAMS: the Environment's parameter values travel in
         `resolved_symtab` as `Env.RawParam.<name>` for every value and
-        `Env.Param.<name>` for every value that is not a PATH or LIST[PATH],
-        as `EnvironmentParameterValues.environment_symbol_table` writes them.
-        The session takes them out of the table and binds `Env.RawParam.<name>`
-        as sent, `Env.Param.<name>` as sent when it is sent, and otherwise
-        `Env.Param.<name>` as the PATH string (or each LIST[PATH] string)
-        path-mapped with the session's rules, for this Environment's
-        variables, actions, embedded files and its own wrap hooks, and
-        nothing else, and keeps them until it is exited. The values are not
+        `Env.Param.<name>` for every value that is not a PATH or LIST[PATH], as
+        `EnvironmentParameterValues.environment_symbol_table` writes them. The
+        session takes them out of the symbol table and binds
+        `Env.RawParam.<name>` as sent, `Env.Param.<name>` as sent when it is
+        sent, and otherwise `Env.Param.<name>` as the PATH string (or each
+        LIST[PATH] string) path-mapped with the session's rules, for this
+        Environment's variables, actions, embedded files and its own wrap hooks,
+        and nothing else, and keeps them until it is exited. The values are not
         checked against the Environment's parameter definitions.
+
+        The session knows no Environment parameter's type, so a caller that
+        builds the symbol table itself must send a PATH or LIST[PATH] value
+        under `Env.RawParam` only (under both names it is bound unmapped) and
+        any other value under both (a STRING or LIST[STRING] under
+        `Env.RawParam` only is path-mapped); neither mistake can be detected.
 
         Raises `SessionError`, before anything is recorded, if the session
         isn't `READY`, if `identifier` is already entered, if a second
-        environment with a wrap hook is entered, if the table's
+        environment with a wrap hook is entered, if the symbol table's
         `Env.RawParam.*` / `Env.Param.*` entries cannot be bound (among them
         an `Env.Param.<name>` of type `path` or `list[path]`), or if a PATH
         value or LIST[PATH] element is longer than path mapping's limit. A
@@ -2760,6 +2767,10 @@ class Session:
         `READY_ENDING`, if `identifier` isn't entered, or if it isn't the
         most recently entered environment. A failure after that fails the
         action, and the environment still counts as exited.
+
+        ENV_PARAMS: `onExit` binds the `Env.Param.*` / `Env.RawParam.*` values
+        the environment was entered with, and ignores those entries of
+        `resolved_symtab`.
 
         Waits for the action thread, which logs through Python's `logging`,
         so don't call it while holding a lock that a logging handler takes.
@@ -2926,7 +2937,7 @@ class Step:
         (Template Schemas §3.2.2), one entry for each Environment its Sessions
         enter that declares ``envParameterDefinitions``, in the order the
         Sessions enter them. ``None`` when there is none. An entry's
-        ``environment_symbol_table(base=...)`` is the table to pass as
+        ``environment_symbol_table(base=...)`` is the symbol table to pass as
         ``Session.enter_environment(resolved_symtab=...)``. Compare two Steps'
         values with ``environment_parameters_equal``, not with ``==``.
         """
