@@ -857,8 +857,8 @@ env.variables               # Optional[dict[str, str]]
 env.resolved_symtab         # Optional[SerializedSymbolTable]
 ```
 
-`resolved_symtab` is the Environment's own table from job creation: the
-entries of the Job's table that the Environment references (`Param.*`,
+`resolved_symtab` is the Environment's own symbol table from job creation:
+the entries of the Job's symbol table that the Environment references (`Param.*`,
 `Job.Name`, with ENV_PARAMS `Job.EnvNames`, and the `RawParam.*` value of a
 referenced PATH `Param.*`), empty when it references none, and `None` for a
 Step Environment, whose symbols are in `Step.resolved_symtab`.

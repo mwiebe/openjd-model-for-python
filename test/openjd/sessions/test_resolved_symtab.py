@@ -247,15 +247,16 @@ def test_a_standalone_environment_entered_without_a_table_uses_the_job_parameter
 def test_an_environment_template_wrap_hook_sees_its_own_parameters(
     tmp_path: Path, from_create_job: bool
 ) -> None:
-    """A wrap hook reads its own ``Param.*`` from the wrap Environment's table.
-    Since openjd-rs#632 a Job Environment from ``create_job`` is entered with
-    its own filtered table, so a wrap Environment with no table of its own
-    lost ``Param.Prefix`` and the enter failed with ``Undefined variable:
-    'Param.Prefix'``. ``create_environment(..., job_parameter_values=...)``
-    gives the wrap Environment the table ``openjd run`` gives it. Since
+    """A wrap hook reads its own ``Param.*`` from the wrap Environment's symbol
+    table. Since openjd-rs#632 a Job Environment from ``create_job`` is entered
+    with its own filtered symbol table, so a wrap Environment with no symbol
+    table of its own lost ``Param.Prefix`` and the enter failed with
+    ``Undefined variable: 'Param.Prefix'``.
+    ``create_environment(..., job_parameter_values=...)``
+    gives the wrap Environment the symbol table ``openjd run`` gives it. Since
     openjd-model 0.19.0 (openjd-rs#680) ``create_job`` attaches the
     Environment Template, so ``job.job_environments`` starts with the wrap
-    Environment, which has a table of its own."""
+    Environment, which has a symbol table of its own."""
     out = tmp_path / "out.txt"
     env_template = decode_environment_template(
         supported_extensions=["WRAP_ACTIONS", "EXPR"],

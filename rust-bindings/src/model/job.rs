@@ -565,12 +565,12 @@ impl PyEnvironment {
     }
 
     /// The Environment's own resolved symbol table from job creation: the
-    /// entries of the Job's table that the Environment references
+    /// entries of the Job's symbol table that the Environment references
     /// (``Param.*``, ``Job.Name``, with ``ENV_PARAMS`` ``Job.EnvNames``, and the
     /// ``RawParam.*`` value of a referenced PATH ``Param.*``), empty when it
     /// references none. ``None`` for a Step Environment, whose symbols are in
-    /// ``Step.resolved_symtab``. ``Session.enter_environment`` uses this table
-    /// when it is given no ``resolved_symtab``.
+    /// ``Step.resolved_symtab``. ``Session.enter_environment`` uses this
+    /// symbol table when it is given no ``resolved_symtab``.
     #[getter]
     fn resolved_symtab(&self) -> Option<crate::expr::PySerializedSymbolTable> {
         self.inner
