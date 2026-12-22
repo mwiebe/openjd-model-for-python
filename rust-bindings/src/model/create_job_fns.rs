@@ -434,23 +434,25 @@ pub(crate) fn py_deserialize_step(step_dict: &Bound<'_, PyDict>) -> PyResult<PyS
 /// `EnvironmentDetails` boto payload into an `Environment` they can pass to
 /// `Session.enter_environment`.
 ///
-/// Without `job_parameter_values` the `Environment` has no table of its own,
-/// so a `Session` resolves it against the session's job parameter values.
-/// With them (the `dict` that `preprocess_job_parameters` returns, or any
-/// `Session(job_parameter_values=...)` form), it gets the filtered table that
+/// Without `job_parameter_values` the `Environment`'s `resolved_symtab` is
+/// empty, so it suits only an Environment that reads no job-scope symbol:
+/// a `Session` builds no `Param.*` or `RawParam.*` from its own job parameter
+/// values, and `Session.enter_environment` takes the Environment's full
+/// symbol table. With them (the `dict` that `preprocess_job_parameters`
+/// returns, or any `Session(job_parameter_values=...)` form), it gets the
+/// filtered symbol table that
 /// openjd-model's `convert_environment_with_symtab` builds, as `create_job`
 /// gives a Job Environment and `openjd run` gives an Environment Template.
-/// That table is what an RFC 0008 wrap hook reads its own `Param.*` from: a
-/// wrap hook in an Environment Template that wraps a Job Environment from
-/// `create_job` needs it (openjd-sessions 0.12.0, openjd-rs#632).
+/// That symbol table is also what an RFC 0008 wrap hook reads its own
+/// `Param.*` from.
 ///
 /// Values other than PATH and LIST[PATH] are converted to their declared
-/// type, as a `Session` converts job parameter values; one that does not
+/// type, as a `Session` converts task parameter values; one that does not
 /// convert raises `ValueError`. Every parameter the template declares needs
 /// a value (the `preprocess_job_parameters` `dict` fills in defaults), or
 /// `ValueError` names the missing ones. Give the `Session` the same values:
 /// the Environment reads `Param.*` of a PATH parameter from the Session and
-/// `RawParam.*` from this table.
+/// `RawParam.*` from this symbol table.
 #[cfg_attr(
     feature = "stub-gen",
     gen_stub_pyfunction(module = "openjd._openjd_rs")
@@ -465,11 +467,11 @@ pub(crate) fn py_create_environment(
         None => openjd_model::convert_environment(&env_template.inner.environment),
         Some(values) => {
             let mut values = crate::sessions::session::extract_job_parameter_values(values)?;
-            // The table replaces the session's values for every parameter
-            // other than PATH and LIST[PATH], so a declared parameter left out
-            // here would be undefined in the Environment even when the Session
-            // has a value for it. Refuse that, as `preprocess_job_parameters`
-            // refuses a missing value; its `dict` fills in defaults.
+            // The Session builds no symbol for a parameter other than PATH and
+            // LIST[PATH], so a declared parameter left out here would be
+            // undefined in the Environment even when the Session has a value
+            // for it. Refuse that, as `preprocess_job_parameters` refuses a
+            // missing value; its `dict` fills in defaults.
             let mut missing: Vec<&str> = env_template
                 .inner
                 .parameter_definitions
@@ -485,11 +487,10 @@ pub(crate) fn py_create_environment(
                     missing.join(", ")
                 )));
             }
-            // A Session converts each non-PATH value to its declared type when
-            // it builds a table from job parameter values, but not the values
-            // of a table an Environment brings with it. Convert them here, as
-            // the Session would, so `{"type": "INT", "value": "05"}` is the
-            // int 5 and not the text "05". PATH and LIST[PATH] stay as given:
+            // A Session does not convert the values of the symbol table it is
+            // given. Convert them here, as job creation does, so
+            // `{"type": "INT", "value": "05"}` is the int 5 and not the text
+            // "05". PATH and LIST[PATH] stay as given:
             // openjd-model leaves their `Param.*` out of this table, and the
             // Session maps them when the Environment is entered.
             for (name, pv) in values.iter_mut() {

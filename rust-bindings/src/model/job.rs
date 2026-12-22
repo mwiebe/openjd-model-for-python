@@ -184,12 +184,13 @@ impl PyStep {
         self.inner.script.let_bindings.clone()
     }
 
+    /// The Step's resolved symbol table from job creation: the full symbol
+    /// table to pass to ``Session.run_task`` for each of its Tasks.
     #[getter]
-    fn resolved_symtab(&self) -> Option<crate::expr::PySerializedSymbolTable> {
-        self.inner
-            .resolved_symtab
-            .as_ref()
-            .map(|st| crate::expr::PySerializedSymbolTable { inner: st.clone() })
+    fn resolved_symtab(&self) -> crate::expr::PySerializedSymbolTable {
+        crate::expr::PySerializedSymbolTable {
+            inner: self.inner.resolved_symtab.clone(),
+        }
     }
 
     #[getter]
@@ -569,15 +570,16 @@ impl PyEnvironment {
     /// entries of the Job's symbol table that the Environment references
     /// (``Param.*``, ``Job.Name``, with ``ENV_PARAMS`` ``Job.EnvNames``, and the
     /// ``RawParam.*`` value of a referenced PATH ``Param.*``), empty when it
-    /// references none. ``None`` for a Step Environment, whose symbols are in
-    /// ``Step.resolved_symtab``. ``Session.enter_environment`` uses this
-    /// symbol table when it is given no ``resolved_symtab``.
+    /// references none. A Step Environment's holds the symbols of its Step's
+    /// scope that it references (the Step's ``let`` values, ``Step.Name``,
+    /// ...). Pass it, or the symbol table
+    /// ``EnvironmentParameterValues.environment_symbol_table`` writes on it,
+    /// as ``Session.enter_environment``'s required ``resolved_symtab``.
     #[getter]
-    fn resolved_symtab(&self) -> Option<crate::expr::PySerializedSymbolTable> {
-        self.inner
-            .resolved_symtab
-            .as_ref()
-            .map(|st| crate::expr::PySerializedSymbolTable { inner: st.clone() })
+    fn resolved_symtab(&self) -> crate::expr::PySerializedSymbolTable {
+        crate::expr::PySerializedSymbolTable {
+            inner: self.inner.resolved_symtab.clone(),
+        }
     }
 
     fn __repr__(&self) -> String {

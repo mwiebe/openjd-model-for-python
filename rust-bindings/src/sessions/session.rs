@@ -733,6 +733,16 @@ impl PySession {
     /// Enter an environment. Non-blocking: returns the environment
     /// identifier once the onEnter action is running.
     ///
+    /// `resolved_symtab` is required: the Environment's full symbol table,
+    /// every symbol its variables, `let` bindings and actions read. For an
+    /// Environment from `create_job`, pass `environment.resolved_symtab`, or,
+    /// when the Step has values for it, the symbol table
+    /// `EnvironmentParameterValues.environment_symbol_table(base=environment.resolved_symtab)`
+    /// writes. The session builds no job-scope symbol from its job parameter
+    /// values: it adds only the path-mapped `Param.*` of PATH and LIST[PATH]
+    /// job parameters, so a symbol the Environment reads that the symbol
+    /// table lacks is undefined and fails the action.
+    ///
     /// ENV_PARAMS: the Environment's parameter values travel in
     /// `resolved_symtab` as `Env.RawParam.<name>` for every value and
     /// `Env.Param.<name>` for every value that is not a PATH or LIST[PATH], as
@@ -768,13 +778,13 @@ impl PySession {
     ///
     /// Waits for the action thread, which logs through Python's `logging`,
     /// so don't call it while holding a lock that a logging handler takes.
-    #[pyo3(signature = (*, environment, identifier=None, resolved_symtab=None, os_env_vars=None))]
+    #[pyo3(signature = (*, environment, resolved_symtab, identifier=None, os_env_vars=None))]
     fn enter_environment(
         &self,
         py: Python<'_>,
         environment: &PyEnvironment,
+        resolved_symtab: &crate::expr::PySerializedSymbolTable,
         identifier: Option<String>,
-        resolved_symtab: Option<&crate::expr::PySerializedSymbolTable>,
         os_env_vars: Option<HashMap<String, String>>,
     ) -> PyResult<String> {
         let env = environment.inner.clone();
@@ -788,18 +798,14 @@ impl PySession {
         let return_id = env_id.clone();
 
         // Clone the inner ``SerializedSymbolTable`` (a thin
-        // ``serde_json::Value`` wrapper) so the background thread
-        // owns it. With ``None``, openjd-sessions resolves the
-        // environment against its own ``resolved_symtab`` (an
-        // ``Environment`` from ``create_job`` has one), and otherwise
-        // builds the table from the session's job parameter values
-        // (openjd-rs#632). The exit then reuses the table the entry used.
-        let resolved = resolved_symtab.map(|st| st.inner.clone());
+        // ``serde_json::Value`` wrapper) so the background thread owns it.
+        // An exit given no symbol table reuses the one the entry used.
+        let resolved = resolved_symtab.inner.clone();
 
         self.dispatch(py, &[SessionState::Ready], move |rt, session| {
             rt.block_on(session.enter_environment(
                 &env,
-                resolved.as_ref(),
+                &resolved,
                 Some(&env_id),
                 os_env_vars.as_ref(),
             ))
@@ -860,14 +866,21 @@ impl PySession {
     /// `step_name` is surfaced as `WrappedStep.Name` to a wrapping
     /// environment's `onWrapTaskRun` hook (RFC 0008). It defaults to an empty
     /// string when the caller does not supply one.
-    #[pyo3(signature = (*, step_script, step_name=None, task_parameter_values=None, resolved_symtab=None, os_env_vars=None))]
+    ///
+    /// `resolved_symtab` is required: the task's full symbol table,
+    /// `Step.resolved_symtab` for a Step from `create_job`. The session adds
+    /// the path-mapped `Param.*` of PATH and LIST[PATH] job parameters,
+    /// `Task.*` and `Session.*`, and builds no other job-scope symbol. Its
+    /// `Env.Param.*` and `Env.RawParam.*` entries are dropped: an
+    /// Environment's parameter values are never in a task's scope.
+    #[pyo3(signature = (*, step_script, resolved_symtab, step_name=None, task_parameter_values=None, os_env_vars=None))]
     fn run_task(
         &self,
         py: Python<'_>,
         step_script: &PyStepScript,
+        resolved_symtab: &crate::expr::PySerializedSymbolTable,
         step_name: Option<String>,
         task_parameter_values: Option<&Bound<'_, PyDict>>,
-        resolved_symtab: Option<&crate::expr::PySerializedSymbolTable>,
         os_env_vars: Option<HashMap<String, String>>,
     ) -> PyResult<()> {
         let script = step_script.inner.clone();
@@ -876,14 +889,14 @@ impl PySession {
             Some(d) => Some(extract_task_parameter_values(d)?),
             None => None,
         };
-        let resolved = resolved_symtab.map(|st| st.inner.clone());
+        let resolved = resolved_symtab.inner.clone();
 
         self.dispatch(py, &[SessionState::Ready], move |rt, session| {
             rt.block_on(session.run_task(
                 &step_name,
                 &script,
                 task_params.as_ref(),
-                resolved.as_ref(),
+                &resolved,
                 os_env_vars.as_ref(),
             ))
             .map(|_| ())

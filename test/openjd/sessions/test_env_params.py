@@ -188,7 +188,10 @@ def test_an_environment_without_parameters_enters_with_its_own_symbol_table(tmp_
     assert job.steps[0].environment_parameters_for(document=_JT, environment="Other") is None
     session = _session(tmp_path)
     try:
-        identifier = session.enter_environment(environment=job.job_environments[1])
+        identifier = session.enter_environment(
+            environment=job.job_environments[1],
+            resolved_symtab=job.job_environments[1].resolved_symtab,
+        )
         _settle(session)
         _assert_succeeded(session)
         assert session.environments_entered == [identifier]
@@ -227,7 +230,10 @@ def test_without_values_an_action_that_reads_one_fails(tmp_path: Path) -> None:
     job = _job(tmp_path / "out.txt")
     session = _session(tmp_path)
     try:
-        session.enter_environment(environment=job.job_environments[0])
+        session.enter_environment(
+            environment=job.job_environments[0],
+            resolved_symtab=job.job_environments[0].resolved_symtab,
+        )
         _settle(session)
         status = session.action_status
         assert status is not None
@@ -248,6 +254,7 @@ def test_the_values_are_not_visible_to_a_task(tmp_path: Path) -> None:
     script = deserialize_step(
         {
             "name": "T",
+            "resolvedSymTab": [],
             "script": {"actions": {"onRun": _writer(out, "task", "{{Env.Param.Seats}}")}},
         }
     ).script
@@ -274,6 +281,39 @@ def test_the_values_are_not_visible_to_a_task(tmp_path: Path) -> None:
         session.cleanup()
 
 
+def test_a_task_given_an_environments_symbol_table_binds_none_of_its_values(
+    tmp_path: Path,
+) -> None:
+    """``run_task`` drops the ``Env.Param.*`` and ``Env.RawParam.*`` entries of
+    the symbol table it is given, so a caller that reuses an Environment's
+    entered symbol table for a Task puts none of its values in the Task's
+    scope."""
+    out = tmp_path / "out.txt"
+    job = _job(out)
+    table = _entered_table(job)
+    script = deserialize_step(
+        {
+            "name": "T",
+            "resolvedSymTab": [],
+            "script": {"actions": {"onRun": _writer(out, "task", "{{Env.RawParam.Seats}}")}},
+        }
+    ).script
+    session = _session(tmp_path)
+    try:
+        session.run_task(step_script=script, task_parameter_values={}, resolved_symtab=table)
+        _settle(session)
+        status = session.action_status
+        assert status is not None
+        assert status.state == ActionState.FAILED
+        assert status.fail_message == (
+            "Failed to resolve argument: Undefined variable: 'Env.RawParam.Seats'.\n"
+            "  Env.RawParam.Seats\n"
+            "  ~~~~~~~~~~~~~^~~~~"
+        )
+    finally:
+        session.cleanup()
+
+
 def test_the_values_are_not_visible_to_another_environment(tmp_path: Path) -> None:
     job = _job(tmp_path / "out.txt")
     session = _session(tmp_path)
@@ -288,10 +328,12 @@ def test_the_values_are_not_visible_to_another_environment(tmp_path: Path) -> No
         reader_environments = deserialize_step(
             {
                 "name": "Placeholder",
+                "resolvedSymTab": [],
                 "script": {"actions": {"onRun": {"command": sys.executable}}},
                 "stepEnvironments": [
                     {
                         "name": "Reader",
+                        "resolvedSymTab": [],
                         "script": {
                             "actions": {
                                 "onEnter": _writer(tmp_path / "out.txt", "r", "{{Env.Param.Seats}}")
@@ -302,7 +344,10 @@ def test_the_values_are_not_visible_to_another_environment(tmp_path: Path) -> No
             }
         ).step_environments
         assert reader_environments is not None
-        session.enter_environment(environment=reader_environments[0])
+        session.enter_environment(
+            environment=reader_environments[0],
+            resolved_symtab=reader_environments[0].resolved_symtab,
+        )
         _settle(session)
         status = session.action_status
         assert status is not None
@@ -480,8 +525,10 @@ def test_enter_environment_takes_no_parameters_argument(tmp_path: Path) -> None:
     session = _session(tmp_path)
     try:
         with pytest.raises(TypeError) as excinfo:
-            session.enter_environment(
-                environment=job.job_environments[0], parameters=values  # type: ignore[call-arg]
+            session.enter_environment(  # type: ignore[call-arg]
+                environment=job.job_environments[0],
+                resolved_symtab=job.job_environments[0].resolved_symtab,
+                parameters=values,
             )
         assert str(excinfo.value) == (
             "Session.enter_environment() got an unexpected keyword argument 'parameters'"

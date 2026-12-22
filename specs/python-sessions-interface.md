@@ -49,7 +49,7 @@ Key methods on `Session`:
   not bound: the binding's `enter_environment` returns once the action is running, and
   output reaches Python through `logging` and `action_status`, so it covers both
 - `exit_environment(identifier, resolved_symtab, keep_running, os_env_vars)` — async
-- `run_task(script, task_params, resolved_symtab, os_env_vars)` — async
+- `run_task(step_name, script, task_params, resolved_symtab, os_env_vars)` — async
 - `run_subprocess(command, args, timeout, os_env_vars, ...)` — async
 - `cancel_action(time_limit, mark_failed)`
 - `cleanup()`
@@ -126,8 +126,8 @@ class Session:
         self,
         *,
         environment: Environment,
+        resolved_symtab: SerializedSymbolTable,
         identifier: Optional[str] = None,
-        resolved_symtab: Optional[SerializedSymbolTable] = None,
         os_env_vars: Optional[dict[str, str]] = None,
     ) -> str: ...
 
@@ -145,9 +145,9 @@ class Session:
         self,
         *,
         step_script: StepScript,
+        resolved_symtab: SerializedSymbolTable,
         step_name: Optional[str] = None,
         task_parameter_values: Optional[dict] = None,
-        resolved_symtab: Optional[SerializedSymbolTable] = None,
         os_env_vars: Optional[dict[str, str]] = None,
     ) -> None: ...
 
@@ -265,30 +265,29 @@ leaves it `READY_ENDING` (openjd-rs#524). `clear_ending_only()` takes it
 back to `READY`, keeping the environments entered and the last action's
 status; it raises `SessionError` unless the session is `READY_ENDING`.
 When `run_task`, `enter_environment` or `exit_environment` fails before
-its subprocess starts, for example because a parameter value can't be
+its subprocess starts, for example because a task parameter value can't be
 coerced, the action is `FAILED` with the error's message, as in the
 pure-Python reference (openjd-rs#532). An environment whose enter fails
 this way still counts as entered, and one whose exit fails this way
 counts as exited. When `exit_environment` can't build its symbol table
-from `resolved_symtab`, it runs `onExit` with the table the environment
+from `resolved_symtab`, it runs `onExit` with the symbol table the environment
 was entered with (openjd-rs#536).
 
-`exit_environment` with no `resolved_symtab` resolves `onExit` against
-the table the environment was entered with: the `enter_environment`
-argument, else the environment's own table, else one built from the job
-parameter values (openjd-rs#632 in openjd-sessions 0.12.0). Before, it
-always built one from the job parameter values. A Job Environment from
-`create_job` (`job.job_environments`) has its own table, and `enter_environment` with no
-`resolved_symtab` resolves against it, so `Job.Name` works in its
-`variables`, `onEnter` and `onExit`. An `Environment` from
-`create_environment` has none, so it resolves against the job parameter
-values. So does a Step Environment from `create_job`
-(`step.step_environments`), which has no table of its own: pass
-`step.resolved_symtab` to resolve `Job.Name` in it. A wrap hook reads its
-own `Param.*` from the wrap Environment's own table, not the session's job
-parameter values, so an Environment Template with wrap hooks that wraps a
-Job Environment needs one: build it with
-`create_environment(env_template, job_parameter_values=...)`.
+`enter_environment` and `run_task` take the action's full symbol table as a
+required `resolved_symtab`. The session builds no `Param.*` or `RawParam.*`
+from its job parameter values, except the path-mapped `Param.*` of PATH and
+LIST[PATH] parameters, so a symbol the action reads that the symbol table
+lacks is undefined. Every Environment from `create_job`, a Job Environment
+(`job.job_environments`) or a Step Environment (`step.step_environments`),
+carries its own symbol table as `resolved_symtab`, so `Job.Name` and a Step's
+`let` values work in its `variables`, `onEnter` and `onExit`; a Task runs with
+`step.resolved_symtab`. An `Environment` from `create_environment` without
+`job_parameter_values` has an empty one, so it suits only an Environment that
+reads no job-scope symbol; build one that does with
+`create_environment(env_template, job_parameter_values=...)`, which a wrap hook
+that reads its own `Param.*` needs too. `exit_environment` with no
+`resolved_symtab` resolves `onExit` against the symbol table the environment
+was entered with.
 
 ENV_PARAMS values travel in the symbol table given as `resolved_symtab`:
 `Env.RawParam.<name>` for every value and `Env.Param.<name>` for every value
@@ -301,9 +300,10 @@ sent, `Env.Param.<name>` as sent when it is sent, and otherwise
 with the session's rules. It binds the values it takes at enter for the
 Environment's variables, actions, embedded files and its own wrap hooks, and
 nothing else, and keeps them until the Environment is exited, so `onExit` sees
-them too and ignores those entries of the exit symbol table. (`run_task` binds
-whatever its own `resolved_symtab` holds, so a caller that passes it a symbol
-table with `Env.*` entries makes them visible to the Task.) The session knows
+them too and ignores those entries of the exit symbol table. `run_task` drops
+the `Env.Param.*` and `Env.RawParam.*` entries of its own `resolved_symtab`, so
+a caller that passes it an Environment's symbol table puts none of its values
+in the Task's scope. The session knows
 no Environment parameter's type, so a caller that builds the symbol table
 itself must send a PATH or LIST[PATH] value under `Env.RawParam` only, since
 under both names it is bound unmapped, and any other value under both, since a

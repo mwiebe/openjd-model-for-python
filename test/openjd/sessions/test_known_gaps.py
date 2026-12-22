@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from openjd._openjd_rs import ActionState, ExprValue, Session, SessionState, deserialize_step
+from openjd.expr import SerializedSymbolTable
 
 # ── A PATH job parameter's RawParam is still a path ──
 #
@@ -40,14 +41,18 @@ def test_a_path_job_value_binds_raw_param_as_a_string(tmp_path: Path) -> None:
         "command": sys.executable,
         "args": ["-c", code, str(out), "{{Param.P}}", "{{ RawParam.P.upper() }}"],
     }
-    script = deserialize_step({"name": "S", "script": {"actions": {"onRun": action}}}).script
+    script = deserialize_step(
+        {"name": "S", "resolvedSymTab": [], "script": {"actions": {"onRun": action}}}
+    ).script
     session = Session(
         session_id="s",
         job_parameter_values={"P": {"type": "PATH", "value": ExprValue("/a/b", type="path")}},
         session_root_directory=str(tmp_path),
     )
     try:
-        session.run_task(step_script=script)
+        session.run_task(
+            step_script=script, resolved_symtab=SerializedSymbolTable.from_json_str("[]")
+        )
         deadline = time.monotonic() + 30
         while session.state == SessionState.RUNNING and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -75,14 +80,18 @@ def test_a_single_path_for_a_list_path_parameter_is_a_one_item_list(tmp_path: Pa
     out = tmp_path / "out.txt"
     code = "import sys; open(sys.argv[1], 'w').write('|'.join(sys.argv[2:]))"
     action = {"command": sys.executable, "args": ["-c", code, str(out), "{{ Param.P[0] }}"]}
-    script = deserialize_step({"name": "S", "script": {"actions": {"onRun": action}}}).script
+    script = deserialize_step(
+        {"name": "S", "resolvedSymTab": [], "script": {"actions": {"onRun": action}}}
+    ).script
     session = Session(
         session_id="s",
         job_parameter_values={"P": {"type": "LIST[PATH]", "value": ExprValue("ab", type="path")}},
         session_root_directory=str(tmp_path),
     )
     try:
-        session.run_task(step_script=script)
+        session.run_task(
+            step_script=script, resolved_symtab=SerializedSymbolTable.from_json_str("[]")
+        )
         deadline = time.monotonic() + 30
         while session.state == SessionState.RUNNING and time.monotonic() < deadline:
             time.sleep(0.05)

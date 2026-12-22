@@ -381,6 +381,7 @@ class TestStatuses:
         step = deserialize_step(
             {
                 "name": "S",
+                "resolvedSymTab": [],
                 "script": _ON_RUN,
                 "environmentStatuses": {
                     "environments": [
@@ -645,8 +646,8 @@ class TestJobSideTypes:
             *expected_values,
             {"name": "Job.Name", "type": "string", "value": "J"},
         ]
-        assert json.loads(values.environment_symbol_table().to_json_str()) == expected_values
-        assert json.loads(values.environment_symbol_table(base=None).to_json_str()) == (
+        empty = SerializedSymbolTable.from_json_str("[]")
+        assert json.loads(values.environment_symbol_table(base=empty).to_json_str()) == (
             expected_values
         )
 
@@ -655,7 +656,7 @@ class TestJobSideTypes:
         assert job.job_environments is not None
         env = job.job_environments[0]
         values = job.steps[0].environment_parameters_for(document=_JT, environment="Lic")
-        assert values is not None and env.resolved_symtab is not None
+        assert values is not None
         table = values.environment_symbol_table(base=env.resolved_symtab)
         assert json.loads(table.to_json_str()) == sorted(
             [
@@ -681,7 +682,7 @@ class TestJobSideTypes:
             values=SerializedSymbolTable.from_json_str('[{"name": "Seats", "value": "1"}]'),
         )
         with pytest.raises(ValueError) as excinfo:
-            unreadable.environment_symbol_table()
+            unreadable.environment_symbol_table(base=SerializedSymbolTable.from_json_str("[]"))
         assert str(excinfo.value) == "SerializedSymbolTable: missing 'type' field"
         over_cap = SerializedSymbolTable.from_json_str(
             json.dumps([{"name": f"A{i}", "type": "int", "value": "1"} for i in range(100_001)])
@@ -692,10 +693,16 @@ class TestJobSideTypes:
             "SerializedSymbolTable: too many entries (100001); maximum is 100000"
         )
         with pytest.raises(TypeError) as type_error:
-            values.environment_symbol_table(None)  # type: ignore[misc]
+            values.environment_symbol_table(None)  # type: ignore[misc, arg-type]
         assert str(type_error.value) == (
             "EnvironmentParameterValues.environment_symbol_table() takes 0 positional "
             "arguments but 1 was given"
+        )
+        with pytest.raises(TypeError) as type_error:
+            values.environment_symbol_table()  # type: ignore[call-arg]
+        assert str(type_error.value) == (
+            "EnvironmentParameterValues.environment_symbol_table() missing 1 required "
+            "keyword argument: 'base'"
         )
 
     @pytest.mark.parametrize(
@@ -778,10 +785,8 @@ class TestJobSideTypes:
         job = create_job(job_template=_job_template(template), job_parameter_values={})
         assert job.job_environments is not None
         symtab = job.job_environments[1].resolved_symtab
-        assert symtab is not None
         names = {entry["name"] for entry in json.loads(symtab.to_json_str())}
         assert names == {"Job.Name", "Job.EnvNames"}
-        assert job.job_environments[0].resolved_symtab is not None
 
 
 class TestAttributeValuesExpression:

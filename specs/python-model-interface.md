@@ -797,7 +797,7 @@ step.stepEnvironments       # Optional[list[Environment]]
 step.dependencies           # Optional[list[StepDependency]]
 step.host_requirements      # Optional[HostRequirements] (alias: hostRequirements)
 step.resolvedBindings       # Optional[list[str]] — let binding strings
-step.resolved_symtab        # Optional[SymbolTable] — resolved at step scope
+step.resolved_symtab        # SerializedSymbolTable — the full symbol table of the Step's Tasks
 # ENV_PARAMS:
 step.environment_parameters         # Optional[list[EnvironmentParameterValues]]
 step.environment_statuses           # Optional[StepEnvironmentStatuses]
@@ -854,18 +854,20 @@ env.name                    # "PythonVenv"
 env.description             # Optional[str]
 env.script                  # Optional[EnvironmentScript]
 env.variables               # Optional[dict[str, str]]
-env.resolved_symtab         # Optional[SerializedSymbolTable]
+env.resolved_symtab         # SerializedSymbolTable
 ```
 
 `resolved_symtab` is the Environment's own symbol table from job creation:
-the entries of the Job's symbol table that the Environment references (`Param.*`,
+the entries of its scope that the Environment references (`Param.*`,
 `Job.Name`, with ENV_PARAMS `Job.EnvNames`, and the `RawParam.*` value of a
-referenced PATH `Param.*`), empty when it references none, and `None` for a
-Step Environment, whose symbols are in `Step.resolved_symtab`.
-`Session.enter_environment` uses it when given no `resolved_symtab`. With
-ENV_PARAMS, an Environment the Step supplies values to is entered with
+referenced PATH `Param.*`; for a Step Environment, also its Step's `let`
+values and `Step.Name`), empty when it references none. Pass it as
+`Session.enter_environment`'s required `resolved_symtab`. With ENV_PARAMS, an
+Environment the Step supplies values to is entered with
 `EnvironmentParameterValues.environment_symbol_table(base=env.resolved_symtab)`
-instead (see "ENV_PARAMS at job creation").
+instead (see "ENV_PARAMS at job creation"). `deserialize_step` refuses a Step
+or Step Environment whose `resolvedSymTab` is missing, `null` or not a JSON
+array, naming the field.
 
 ### `EnvironmentScript` / `EnvironmentActions`
 
@@ -1110,7 +1112,7 @@ entry.document                  # Document
 entry.environment               # str
 entry.values                    # SerializedSymbolTable, one entry per parameter
 entry.values_equal(other)       # Template Schemas §3.2.2 equality of the values
-entry.environment_symbol_table(*, base=None)  # SerializedSymbolTable a Session enters it with
+entry.environment_symbol_table(*, base)  # SerializedSymbolTable a Session enters it with
 entry.to_json_str()             # {"document": {"kind": "JobTemplate"}, "environment": ..., "values": [...]}
 EnvironmentParameterValues.from_json_str(text)
 EnvironmentParameterValues(*, document, environment, values)
@@ -1147,9 +1149,9 @@ path-mapped with its rules. For an INT `Seats` of 4 and a PATH `Dir` of
  {"name": "Job.Name", "type": "string", "value": "J"}]
 ```
 
-`base` is normally the Environment's own `resolved_symtab`: the symbol table
-given to `Session.enter_environment` replaces the Environment's own, so with
-`base=None` its `Job.Name`, `Job.EnvNames` and `Param.*` are lost. It raises
+`base` is required: the rest of the Environment's symbol table, normally its
+own `resolved_symtab`, which carries its `Job.Name`, `Job.EnvNames` and
+`Param.*`; the Session builds none of them. It raises
 `ValueError` when `values` does not read, `base` is not a JSON array, or the
 result has more entries than the symbol table cap.
 `is_environment_parameter_symbol(name)` is whether `name` starts
@@ -2318,19 +2320,18 @@ env = create_environment(env_template)  # template-time → job-time
 env = create_environment(env_template, job_parameter_values=values)
 ```
 
-Without `job_parameter_values`, the `Environment` has no table of its own,
-and a `Session` resolves it against the session's job parameter values.
-With them (the `dict` `preprocess_job_parameters` returns, or any form
-`Session(job_parameter_values=...)` takes), it gets the filtered table that
+Without `job_parameter_values`, the `Environment`'s `resolved_symtab` is
+empty, so it suits only an Environment that reads no job-scope symbol: a
+`Session` takes the Environment's full symbol table and builds no `Param.*` or
+`RawParam.*` from its own job parameter values. With them (the `dict`
+`preprocess_job_parameters` returns, or any form
+`Session(job_parameter_values=...)` takes), it gets the filtered symbol table that
 `create_job` gives a Job Environment and `openjd run` gives an Environment
-Template. A wrap hook (RFC 0008) reads its own `Param.*` from that table, so
-an Environment Template with wrap hooks that wraps a Job Environment from
-`create_job` needs it. Since openjd-sessions 0.12.0 (openjd-rs#632), the Job
-Environment is entered with its own table, and the hook no longer sees the
-session's job parameter values.
+Template. A wrap hook (RFC 0008) reads its own `Param.*` from that symbol table
+too.
 
 Each value other than PATH and LIST[PATH] is converted to its declared type,
-as a Session does with the values of its job parameters, so `{"type": "INT", "value":
+as job creation does, so `{"type": "INT", "value":
 "05"}` is the int `5`. A value that does not convert raises `ValueError`
 (`Failed to coerce parameter 'Param.N': ...`). PATH and LIST[PATH] values are
 left out of the table's `Param.*`, as openjd-model does, and the Session maps

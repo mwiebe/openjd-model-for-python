@@ -279,20 +279,20 @@ impl PyEnvironmentParameterValues {
     /// ``Env.RawParam`` only; the Session binds their ``Env.Param``,
     /// path-mapped with its rules.
     ///
-    /// ``base`` is normally the Environment's own ``resolved_symtab``,
-    /// whose other symbols (``Job.Name``, ``Job.EnvNames``, ``Param.*``) the
-    /// Session needs: the symbol table given to ``Session.enter_environment``
-    /// replaces the Environment's own, so with ``None`` they are lost.
+    /// ``base`` is required: the rest of the Environment's symbol table,
+    /// normally its own ``resolved_symtab``, whose other symbols
+    /// (``Job.Name``, ``Job.EnvNames``, ``Param.*``) the Session needs and
+    /// does not build itself.
     ///
     /// Raises ``ValueError`` when ``values`` does not read, ``base`` is not a
     /// JSON array, or the result has more than the symbol table entry cap.
-    #[pyo3(signature = (*, base=None))]
+    #[pyo3(signature = (*, base))]
     fn environment_symbol_table(
         &self,
-        base: Option<&PySerializedSymbolTable>,
+        base: &PySerializedSymbolTable,
     ) -> PyResult<PySerializedSymbolTable> {
         self.inner
-            .environment_symbol_table(base.map(|b| &b.inner))
+            .environment_symbol_table(&base.inner)
             .map(|inner| PySerializedSymbolTable { inner })
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
     }

@@ -664,15 +664,17 @@ class Environment:
     @property
     def variables(self) -> typing.Optional[builtins.dict[builtins.str, builtins.str]]: ...
     @property
-    def resolved_symtab(self) -> typing.Optional[SerializedSymbolTable]:
+    def resolved_symtab(self) -> SerializedSymbolTable:
         r"""
         The Environment's own resolved symbol table from job creation: the
         entries of the Job's symbol table that the Environment references
         (``Param.*``, ``Job.Name``, with ``ENV_PARAMS`` ``Job.EnvNames``, and the
         ``RawParam.*`` value of a referenced PATH ``Param.*``), empty when it
-        references none. ``None`` for a Step Environment, whose symbols are in
-        ``Step.resolved_symtab``. ``Session.enter_environment`` uses this
-        symbol table when it is given no ``resolved_symtab``.
+        references none. A Step Environment's holds the symbols of its Step's
+        scope that it references (the Step's ``let`` values, ``Step.Name``,
+        ...). Pass it, or the symbol table
+        ``EnvironmentParameterValues.environment_symbol_table`` writes on it,
+        as ``Session.enter_environment``'s required ``resolved_symtab``.
         """
 
     def __repr__(self) -> builtins.str: ...
@@ -786,9 +788,7 @@ class EnvironmentParameterValues:
         compared.
         """
 
-    def environment_symbol_table(
-        self, *, base: typing.Optional[SerializedSymbolTable] = None
-    ) -> SerializedSymbolTable:
+    def environment_symbol_table(self, *, base: SerializedSymbolTable) -> SerializedSymbolTable:
         r"""
         The symbol table a Session enters the Environment with (Template Schemas
         §4.5): ``base`` without its ``Env.Param.*`` and ``Env.RawParam.*``
@@ -799,10 +799,10 @@ class EnvironmentParameterValues:
         ``Env.RawParam`` only; the Session binds their ``Env.Param``,
         path-mapped with its rules.
 
-        ``base`` is normally the Environment's own ``resolved_symtab``,
-        whose other symbols (``Job.Name``, ``Job.EnvNames``, ``Param.*``) the
-        Session needs: the symbol table given to ``Session.enter_environment``
-        replaces the Environment's own, so with ``None`` they are lost.
+        ``base`` is required: the rest of the Environment's symbol table,
+        normally its own ``resolved_symtab``, whose other symbols
+        (``Job.Name``, ``Job.EnvNames``, ``Param.*``) the Session needs and
+        does not build itself.
 
         Raises ``ValueError`` when ``values`` does not read, ``base`` is not a
         JSON array, or the result has more than the symbol table entry cap.
@@ -2706,13 +2706,23 @@ class Session:
         self,
         *,
         environment: Environment,
+        resolved_symtab: SerializedSymbolTable,
         identifier: typing.Optional[builtins.str] = None,
-        resolved_symtab: typing.Optional[SerializedSymbolTable] = None,
         os_env_vars: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> builtins.str:
         r"""
         Enter an environment. Non-blocking: returns the environment
         identifier once the onEnter action is running.
+
+        `resolved_symtab` is required: the Environment's full symbol table,
+        every symbol its variables, `let` bindings and actions read. For an
+        Environment from `create_job`, pass `environment.resolved_symtab`, or,
+        when the Step has values for it, the symbol table
+        `EnvironmentParameterValues.environment_symbol_table(base=environment.resolved_symtab)`
+        writes. The session builds no job-scope symbol from its job parameter
+        values: it adds only the path-mapped `Param.*` of PATH and LIST[PATH]
+        job parameters, so a symbol the Environment reads that the symbol
+        table lacks is undefined and fails the action.
 
         ENV_PARAMS: the Environment's parameter values travel in
         `resolved_symtab` as `Env.RawParam.<name>` for every value and
@@ -2780,9 +2790,9 @@ class Session:
         self,
         *,
         step_script: StepScript,
+        resolved_symtab: SerializedSymbolTable,
         step_name: typing.Optional[builtins.str] = None,
         task_parameter_values: typing.Optional[dict] = None,
-        resolved_symtab: typing.Optional[SerializedSymbolTable] = None,
         os_env_vars: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
     ) -> None:
         r"""
@@ -2799,6 +2809,13 @@ class Session:
         `step_name` is surfaced as `WrappedStep.Name` to a wrapping
         environment's `onWrapTaskRun` hook (RFC 0008). It defaults to an empty
         string when the caller does not supply one.
+
+        `resolved_symtab` is required: the task's full symbol table,
+        `Step.resolved_symtab` for a Step from `create_job`. The session adds
+        the path-mapped `Param.*` of PATH and LIST[PATH] job parameters,
+        `Task.*` and `Session.*`, and builds no other job-scope symbol. Its
+        `Env.Param.*` and `Env.RawParam.*` entries are dropped: an
+        Environment's parameter values are never in a task's scope.
         """
 
     def run_subprocess(
@@ -2909,7 +2926,12 @@ class Step:
     @property
     def resolvedBindings(self) -> typing.Optional[builtins.list[builtins.str]]: ...
     @property
-    def resolved_symtab(self) -> typing.Optional[SerializedSymbolTable]: ...
+    def resolved_symtab(self) -> SerializedSymbolTable:
+        r"""
+        The Step's resolved symbol table from job creation: the full symbol
+        table to pass to ``Session.run_task`` for each of its Tasks.
+        """
+
     @property
     def parameterSpace(self) -> typing.Optional[StepParameterSpace]: ...
     @property
@@ -4842,23 +4864,25 @@ def create_environment(
     `EnvironmentDetails` boto payload into an `Environment` they can pass to
     `Session.enter_environment`.
 
-    Without `job_parameter_values` the `Environment` has no table of its own,
-    so a `Session` resolves it against the session's job parameter values.
-    With them (the `dict` that `preprocess_job_parameters` returns, or any
-    `Session(job_parameter_values=...)` form), it gets the filtered table that
+    Without `job_parameter_values` the `Environment`'s `resolved_symtab` is
+    empty, so it suits only an Environment that reads no job-scope symbol:
+    a `Session` builds no `Param.*` or `RawParam.*` from its own job parameter
+    values, and `Session.enter_environment` takes the Environment's full
+    symbol table. With them (the `dict` that `preprocess_job_parameters`
+    returns, or any `Session(job_parameter_values=...)` form), it gets the
+    filtered symbol table that
     openjd-model's `convert_environment_with_symtab` builds, as `create_job`
     gives a Job Environment and `openjd run` gives an Environment Template.
-    That table is what an RFC 0008 wrap hook reads its own `Param.*` from: a
-    wrap hook in an Environment Template that wraps a Job Environment from
-    `create_job` needs it (openjd-sessions 0.12.0, openjd-rs#632).
+    That symbol table is also what an RFC 0008 wrap hook reads its own
+    `Param.*` from.
 
     Values other than PATH and LIST[PATH] are converted to their declared
-    type, as a `Session` converts job parameter values; one that does not
+    type, as a `Session` converts task parameter values; one that does not
     convert raises `ValueError`. Every parameter the template declares needs
     a value (the `preprocess_job_parameters` `dict` fills in defaults), or
     `ValueError` names the missing ones. Give the `Session` the same values:
     the Environment reads `Param.*` of a PATH parameter from the Session and
-    `RawParam.*` from this table.
+    `RawParam.*` from this symbol table.
     """
 
 def create_job(
