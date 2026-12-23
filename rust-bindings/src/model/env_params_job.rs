@@ -976,7 +976,11 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyAttachedEnvironmentTemplateArg {
         Err(pyo3::exceptions::PyTypeError::new_err(format!(
             "each environment_templates item must be an EnvironmentTemplate or an \
              AttachedEnvironmentTemplate, got {}",
-            // `qualname()`, as PyO3's messages use: see PyAttributeValuesArg.
+            // The item's type by `__qualname__`, as PyO3's own messages name
+            // it. Under abi3-py310 that is a getattr on the type, so a
+            // metaclass `__getattribute__` runs here; an error it raises
+            // propagates in place of this TypeError, as any error the
+            // caller's object raises does.
             obj.get_type().qualname()?
         )))
     }

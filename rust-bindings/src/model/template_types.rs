@@ -1197,44 +1197,20 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyAttributeValuesArg {
         if let Ok(fs) = obj.extract::<PyFormatString>() {
             return Ok(Self::Expression(fs));
         }
-        // Only a TypeError (not a sequence, or an element that is not a
-        // FormatString) becomes the message below. Any other error the
-        // caller's object raised while it was read, such as
-        // KeyboardInterrupt or MemoryError, propagates.
-        match obj.extract::<Vec<PyFormatString>>() {
-            Ok(items) => return Ok(Self::List(items)),
-            Err(e) if !e.is_instance_of::<pyo3::exceptions::PyTypeError>(obj.py()) => {
-                return Err(e)
-            }
-            Err(_) => {}
+        // A str would reach `Vec` extraction as PyO3's generic "Can't extract
+        // `str` to `Vec`"; name the two forms instead, since a str is the
+        // likely mistake for the <ListExpressionString> form. This is a type
+        // check only: it runs no code of the caller's.
+        if obj.is_instance_of::<pyo3::types::PyString>() {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "any_of and all_of must each be a list of FormatString, or one FormatString \
+                 for the <ListExpressionString> form, got str",
+            ));
         }
-        // `qualname()`, as PyO3's own messages use: under abi3-py310 `name()`
-        // reads `__name__` through getattr, which a metaclass can override
-        // with code of its own, and a class body cannot override
-        // `__qualname__`.
-        let mut type_name = obj.get_type().qualname()?.to_string();
-        // Name the first element that is not a FormatString, for a list or a
-        // tuple only. Their items are read by index up to their length, so
-        // the scan ends; any other object (a generator, an iterator, or a
-        // Sequence whose `__iter__` never ends) would be iterated without a
-        // bound, and only to write this message.
-        let first_bad = if let Ok(list) = obj.cast::<PyList>() {
-            list.iter()
-                .find(|item| item.extract::<PyFormatString>().is_err())
-        } else if let Ok(tuple) = obj.cast::<pyo3::types::PyTuple>() {
-            tuple
-                .iter()
-                .find(|item| item.extract::<PyFormatString>().is_err())
-        } else {
-            None
-        };
-        if let Some(item) = first_bad {
-            type_name = format!("{type_name} containing {}", item.get_type().qualname()?);
-        }
-        Err(pyo3::exceptions::PyTypeError::new_err(format!(
-            "any_of and all_of must each be a list of FormatString, or one FormatString for \
-             the <ListExpressionString> form, got {type_name}"
-        )))
+        // Anything else is a sequence of FormatString, refused as PyO3
+        // refuses any `list[FormatString]` argument, and any error the
+        // caller's object raises while it is read propagates unchanged.
+        obj.extract::<Vec<PyFormatString>>().map(Self::List)
     }
 }
 

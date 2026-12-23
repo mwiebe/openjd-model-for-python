@@ -794,6 +794,26 @@ class TestJobSideTypes:
         assert names == {"Job.Name", "Job.EnvNames"}
 
 
+class _FormatStrings(collections.abc.Sequence):  # type: ignore[type-arg]
+    """A Sequence of ``n`` FormatStrings that is not a list or a tuple."""
+
+    def __init__(self, n: int) -> None:
+        self._n = n
+
+    def __len__(self) -> int:
+        return self._n
+
+    def __getitem__(self, index: Any) -> Any:
+        if not 0 <= index < self._n:
+            raise IndexError(index)
+        return FormatString("a")
+
+
+class _CallerTypeErrorList(list):  # type: ignore[type-arg]
+    def __iter__(self) -> Iterator[Any]:
+        raise TypeError("caller's own TypeError")
+
+
 class TestAttributeValuesExpression:
     def test_the_list_expression_form_decodes(self) -> None:
         template = copy.deepcopy(_JOB_TEMPLATE)
@@ -820,41 +840,65 @@ class TestAttributeValuesExpression:
         assert isinstance(pickle.loads(pickle.dumps(expr)).any_of, FormatString)
         assert [v.raw() for v in pickle.loads(pickle.dumps(listed)).all_of] == ["a"]
 
-    def test_another_type_is_refused(self) -> None:
-        with pytest.raises(TypeError) as excinfo:
-            TemplateAttributeRequirement(name=FormatString("attr.x"), any_of=[1])  # type: ignore[list-item]
-        assert str(excinfo.value) == (
-            "any_of and all_of must each be a list of FormatString, or one FormatString for "
-            "the <ListExpressionString> form, got list containing int"
-        )
-
+    @pytest.mark.parametrize("field", ["any_of", "all_of"])
     @pytest.mark.parametrize(
-        "value, got",
+        "value, expected",
         [
-            pytest.param("linux", "str", id="str"),
-            pytest.param(
-                [FormatString("a"), 1, "x"], "list containing int", id="first-bad-of-list"
-            ),
-            pytest.param((FormatString("a"), "x"), "tuple containing str", id="tuple"),
-            pytest.param(
-                (FormatString("a"), 1, "x"), "tuple containing int", id="first-bad-of-tuple"
-            ),
-            pytest.param({"a": 1}, "dict", id="dict"),
+            pytest.param(FormatString("{{ ['a'] }}"), "{{ ['a'] }}", id="format-string"),
+            pytest.param([FormatString("a"), FormatString("b")], ["a", "b"], id="list"),
+            pytest.param((FormatString("a"),), ["a"], id="tuple"),
+            pytest.param(_FormatStrings(2), ["a", "a"], id="sequence"),
+            pytest.param([], [], id="empty-list"),
+            pytest.param((), [], id="empty-tuple"),
         ],
     )
-    def test_the_message_names_the_type_and_the_first_bad_element(
-        self, value: object, got: str
-    ) -> None:
+    def test_each_form_is_accepted(self, field: str, value: object, expected: object) -> None:
+        req = TemplateAttributeRequirement(name=FormatString("attr.x"), **{field: value})  # type: ignore[arg-type]
+        got = getattr(req, field)
+        if isinstance(expected, str):
+            assert isinstance(got, FormatString) and got.raw() == expected
+        else:
+            assert isinstance(got, list) and [v.raw() for v in got] == expected
+
+    @pytest.mark.parametrize("field", ["any_of", "all_of"])
+    @pytest.mark.parametrize(
+        "value, message",
+        [
+            pytest.param(
+                "linux",
+                "any_of and all_of must each be a list of FormatString, or one FormatString "
+                "for the <ListExpressionString> form, got str",
+                id="str",
+            ),
+            pytest.param(
+                [FormatString("a"), 1, "x"],
+                "'int' object is not an instance of 'FormatString'",
+                id="first-bad-of-list",
+            ),
+            pytest.param(
+                (FormatString("a"), "x", 1),
+                "'str' object is not an instance of 'FormatString'",
+                id="first-bad-of-tuple",
+            ),
+            pytest.param(b"ab", "'int' object is not an instance of 'FormatString'", id="bytes"),
+            pytest.param({"a": 1}, "'dict' object is not an instance of 'Sequence'", id="dict"),
+            pytest.param(1, "'int' object is not an instance of 'Sequence'", id="int"),
+            pytest.param(
+                _CallerTypeErrorList([FormatString("a")]), "caller's own TypeError", id="caller"
+            ),
+        ],
+    )
+    def test_anything_else_is_refused(self, field: str, value: object, message: str) -> None:
+        # Refused as PyO3 refuses any list[FormatString] argument, except a
+        # str, whose message names both forms; a TypeError the caller's object
+        # raises while it is read reaches the caller unchanged.
         with pytest.raises(TypeError) as excinfo:
-            TemplateAttributeRequirement(name=FormatString("attr.x"), any_of=value)  # type: ignore[arg-type]
-        assert str(excinfo.value) == (
-            "any_of and all_of must each be a list of FormatString, or one FormatString for "
-            f"the <ListExpressionString> form, got {got}"
-        )
+            TemplateAttributeRequirement(name=FormatString("attr.x"), **{field: value})  # type: ignore[arg-type]
+        assert str(excinfo.value) == message
 
     def test_an_iterable_that_is_not_a_sequence_is_refused_without_reading_it(self) -> None:
-        # A generator is not a Sequence, so it is refused; writing the message
-        # must not iterate it, or an endless one would never return.
+        # A generator is not a Sequence, so it is refused without being read;
+        # an endless one would otherwise never return.
         read: list[int] = []
 
         def items() -> Iterator[FormatString]:
@@ -864,10 +908,7 @@ class TestAttributeValuesExpression:
 
         with pytest.raises(TypeError) as excinfo:
             TemplateAttributeRequirement(name=FormatString("attr.x"), any_of=items())  # type: ignore[arg-type]
-        assert str(excinfo.value) == (
-            "any_of and all_of must each be a list of FormatString, or one FormatString for "
-            "the <ListExpressionString> form, got generator"
-        )
+        assert str(excinfo.value) == "'generator' object is not an instance of 'Sequence'"
         assert read == []
 
     def test_an_endless_iterable_is_refused(self) -> None:
@@ -888,7 +929,7 @@ class TestAttributeValuesExpression:
             [sys.executable, "-c", code], capture_output=True, text=True, timeout=20
         )
         assert done.returncode == 0, done.stderr
-        assert done.stdout.strip().endswith("form, got repeat")
+        assert done.stdout.strip() == "'repeat' object is not an instance of 'Sequence'"
 
     def test_each_argument_fills_its_own_field(self) -> None:
         req = TemplateAttributeRequirement(
@@ -1147,15 +1188,20 @@ class _NameRaises(metaclass=_NameRaisesMeta):
     pass
 
 
-def test_a_type_name_that_raises_does_not_replace_the_type_error() -> None:
-    # The messages name the type by its qualified name, which a metaclass
-    # cannot override, so the TypeError is what the caller sees.
-    with pytest.raises(TypeError) as excinfo:
-        TemplateAttributeRequirement(name=FormatString("attr.x"), any_of=_NameRaises())  # type: ignore[arg-type]
-    assert str(excinfo.value).endswith("form, got _NameRaises")
-    with pytest.raises(TypeError) as excinfo:
-        TemplateAttributeRequirement(name=FormatString("attr.x"), any_of=[_NameRaises()])  # type: ignore[list-item]
-    assert str(excinfo.value).endswith("form, got list containing _NameRaises")
+class _QualnameRaisesMeta(type):
+    def __getattribute__(cls, name: str) -> Any:
+        if name == "__qualname__":
+            raise ValueError("qualname read")
+        return super().__getattribute__(name)
+
+
+class _QualnameRaises(metaclass=_QualnameRaisesMeta):
+    pass
+
+
+def test_an_environment_templates_item_is_named_by_its_qualified_name() -> None:
+    # The message names the item's type by __qualname__, as PyO3's messages
+    # do, not by __name__.
     with pytest.raises(TypeError) as excinfo:
         merge_job_parameter_definitions(
             job_template=_job_template(), environment_templates=[_NameRaises()]  # type: ignore[list-item]
@@ -1164,3 +1210,10 @@ def test_a_type_name_that_raises_does_not_replace_the_type_error() -> None:
         "each environment_templates item must be an EnvironmentTemplate or an "
         "AttachedEnvironmentTemplate, got _NameRaises"
     )
+    # Reading __qualname__ is a getattr on the type, so an error the caller's
+    # metaclass raises there propagates, as any error its object raises does.
+    with pytest.raises(ValueError) as value_error:
+        merge_job_parameter_definitions(
+            job_template=_job_template(), environment_templates=[_QualnameRaises()]  # type: ignore[list-item]
+        )
+    assert str(value_error.value) == "qualname read"

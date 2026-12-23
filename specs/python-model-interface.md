@@ -363,7 +363,9 @@ openjd-model's `AttachedEnvironmentTemplate`) raises `DecodeValidationError`
 before any other check: `The label of attached Environment Template 0 is
 'JobTemplate', the name of the Job Template in error paths.` Any other item
 raises `TypeError`: `each environment_templates item must be an
-EnvironmentTemplate or an AttachedEnvironmentTemplate, got str`.
+EnvironmentTemplate or an AttachedEnvironmentTemplate, got str`, which names
+the item's type by its `__qualname__` (an error the caller's metaclass raises
+when that is read propagates instead).
 
 `create_job` attaches them (openjd-model 0.19.0, openjd-rs#680): the Job's
 `job_environments` start with the attached Environments, and
@@ -1364,13 +1366,17 @@ place of the list (the `<ListExpressionString>` form, Template Schemas
 §3.3.2), which the getter returns as one `FormatString` (openjd-model
 0.19.0, openjd-rs#653). `TemplateAttributeRequirement(any_of=..., all_of=...)`
 takes either form: one `FormatString`, or a sequence of them (a list, a tuple
-or another `Sequence`, which the getter returns as a list). Anything else, a
-`str` included, raises `TypeError`: `any_of and all_of must each be a list of
-FormatString, or one FormatString for the <ListExpressionString> form, got
-list containing int`. The message names the first element that is not a
-`FormatString` of a list or a tuple only; any other object is named by its
-type alone (`got generator`), without being read. An error raised while the
-sequence is read, such as `KeyboardInterrupt` or `MemoryError`, propagates.
+or another `Sequence`, which the getter returns as a list). A `str` raises
+`TypeError: any_of and all_of must each be a list of FormatString, or one
+FormatString for the <ListExpressionString> form, got str`. Anything else is
+refused as PyO3 refuses any `list[FormatString]` argument: an object that is
+not a `Sequence` with `TypeError: 'generator' object is not an instance of
+'Sequence'`, without being read, and a sequence with an element that is not
+a `FormatString` with `TypeError: 'int' object is not an instance of
+'FormatString'`. An error the caller's sequence raises while it is read
+(from `__iter__` or `__getitem__`, a `TypeError` included) propagates
+unchanged; one from `__len__` is ignored, as PyO3 ignores it for every list
+argument.
 
 `name` is `@fmtstring` (§3.3.1, §3.3.2): `"{{Param.FleetAttribute}}"` is a
 valid template-time name, and the §3.3.1.1 / §3.3.2.1 capability-name

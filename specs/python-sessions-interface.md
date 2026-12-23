@@ -543,32 +543,37 @@ This preserves the existing log output that the worker agent and CLI parse.
 
 ## Compatibility
 
-The v1 `Session` has the v0 `Session`'s method names, but not all of its
-arguments or defaults. Internal implementation moves from Python subprocess
-management to Rust async subprocess management.
+Internal implementation moves from Python subprocess management to Rust async
+subprocess management. The v1 `Session` is two classes: the binding
+`openjd._openjd_rs.Session` this spec describes, and openjd-sessions-for-python's
+wrapper `openjd.sessions._v1.Session`, which callers use. Against the
+pure-Python `openjd.sessions.Session` (v0):
 
-Breaking changes against the pure-Python `openjd.sessions.Session` (v0):
-- The constructor takes `profile` (a `ModelProfile`) where v0 takes
-  `job_name` and `revision_extensions`, and refuses those two with
-  `TypeError`. `enter_environment` takes no `step_name`.
-- `exit_environment`'s `keep_session_running` defaults to `True`, where v0's
-  defaults to `False`, so an exit without it leaves the session `READY`
-  rather than `READY_ENDING`.
-- `enter_environment` and `run_task` require `resolved_symtab`, the action's
-  full symbol table, where v0 takes it as optional (`None` by default) and
-  builds the symbol table from the session's `job_parameter_values`. The v1
-  session builds no `Param.*` or `RawParam.*` from `job_parameter_values`
-  except the path-mapped `Param.*` of PATH and LIST[PATH] parameters, so an
-  Environment Template entered with `resolved_symtab=env.resolved_symtab`
-  from `create_environment(...)` without `job_parameter_values`, whose
-  `onEnter` reads `{{Param.S}}`, fails the action with `Undefined variable:
-  'Param.S'` where v0 succeeds. Callers pass `environment.resolved_symtab`
-  or `step.resolved_symtab` from `create_job` (see `enter_environment` and
-  `run_task` above).
-- `ActionState` becomes a Rust enum (not `str, Enum`) — string comparison
-  like `state == "running"` breaks, must use `state == ActionState.RUNNING`
-- Internal types (`ScriptRunnerState`, `ActionMonitoringFilter`) are no
-  longer importable from sessions submodules
+1. Both v1 classes take `profile` (a `ModelProfile`) in the constructor where
+   v0 takes `job_name` and `revision_extensions`, and refuse those two with
+   `TypeError`.
+2. Both v1 `enter_environment`s take no `step_name`.
+3. Both v1 `exit_environment`s default `keep_session_running` to `True`, where
+   v0 defaults it to `False`, so an exit without it leaves the session `READY`
+   rather than `READY_ENDING`.
+4. Both v1 `enter_environment` and `run_task` require `resolved_symtab`, the
+   action's full symbol table, where v0 takes it as optional (`None` by
+   default) and builds the symbol table from the session's
+   `job_parameter_values`. The v1 session builds no `Param.*` or `RawParam.*`
+   from `job_parameter_values` except the path-mapped `Param.*` of PATH and
+   LIST[PATH] parameters, so an Environment Template entered with
+   `resolved_symtab=env.resolved_symtab` from `create_environment(...)` without
+   `job_parameter_values`, whose `onEnter` reads `{{Param.S}}`, fails the
+   action with `Undefined variable: 'Param.S'` where v0 succeeds. Callers pass
+   `environment.resolved_symtab` or `step.resolved_symtab` from `create_job`
+   (see `enter_environment` and `run_task` above).
+5. `ActionState` becomes a Rust enum (not `str, Enum`) — string comparison
+   like `state == "running"` breaks, must use `state == ActionState.RUNNING`.
+6. Internal types (`ScriptRunnerState`, `ActionMonitoringFilter`) are no
+   longer importable from sessions submodules.
+7. The binding alone also takes no `callback` in its constructor and no
+   `log_task_banner` in `run_task`, and has no `get_enabled_extensions`; the
+   wrapper has all three, as v0 does.
 
 ## Pickle Support
 
