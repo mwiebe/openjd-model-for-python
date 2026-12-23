@@ -809,6 +809,26 @@ class _FormatStrings(collections.abc.Sequence):  # type: ignore[type-arg]
         return FormatString("a")
 
 
+class _GetItemOnly:
+    """Defines only __getitem__, which PyO3 reads as a sequence."""
+
+    def __getitem__(self, index: int) -> FormatString:
+        if index >= 2:
+            raise IndexError(index)
+        return FormatString("a")
+
+
+class _QualnameRaisesMeta(type):
+    def __getattribute__(cls, name: str) -> Any:
+        if name == "__qualname__":
+            raise ValueError("qualname read")
+        return super().__getattribute__(name)
+
+
+class _QualnameRaises(metaclass=_QualnameRaisesMeta):
+    pass
+
+
 class _CallerTypeErrorList(list):  # type: ignore[type-arg]
     def __iter__(self) -> Iterator[Any]:
         raise TypeError("caller's own TypeError")
@@ -850,6 +870,7 @@ class TestAttributeValuesExpression:
             pytest.param(_FormatStrings(2), ["a", "a"], id="sequence"),
             pytest.param([], [], id="empty-list"),
             pytest.param((), [], id="empty-tuple"),
+            pytest.param(_GetItemOnly(), ["a", "a"], id="getitem-only"),
         ],
     )
     def test_each_form_is_accepted(self, field: str, value: object, expected: object) -> None:
@@ -885,6 +906,11 @@ class TestAttributeValuesExpression:
             pytest.param(1, "'int' object is not an instance of 'Sequence'", id="int"),
             pytest.param(
                 _CallerTypeErrorList([FormatString("a")]), "caller's own TypeError", id="caller"
+            ),
+            pytest.param(
+                _QualnameRaises(),
+                "'<failed to extract type name>' object is not an instance of 'Sequence'",
+                id="metaclass-error-discarded",
             ),
         ],
     )
@@ -1172,8 +1198,9 @@ class _InterruptingSequence(collections.abc.Sequence):  # type: ignore[type-arg]
 def test_an_error_reading_the_attribute_values_propagates(
     field: str, value: object, raised: type[BaseException]
 ) -> None:
-    # Only a TypeError from reading the values becomes the any_of/all_of
-    # message; any other error the caller's object raises is passed on.
+    # An error the caller's object raises while its values are read
+    # propagates; test_anything_else_is_refused covers the caller's own
+    # TypeError, and this test the errors that are not a TypeError.
     with pytest.raises(raised):
         TemplateAttributeRequirement(name=FormatString("attr.x"), **{field: value})  # type: ignore[arg-type]
 
@@ -1185,17 +1212,6 @@ class _NameRaisesMeta(type):
 
 
 class _NameRaises(metaclass=_NameRaisesMeta):
-    pass
-
-
-class _QualnameRaisesMeta(type):
-    def __getattribute__(cls, name: str) -> Any:
-        if name == "__qualname__":
-            raise ValueError("qualname read")
-        return super().__getattribute__(name)
-
-
-class _QualnameRaises(metaclass=_QualnameRaisesMeta):
     pass
 
 

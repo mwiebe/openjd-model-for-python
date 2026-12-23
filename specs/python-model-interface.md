@@ -1365,18 +1365,29 @@ With ENV_PARAMS, `anyOf` and `allOf` may each be one `{{ }}` expression in
 place of the list (the `<ListExpressionString>` form, Template Schemas
 §3.3.2), which the getter returns as one `FormatString` (openjd-model
 0.19.0, openjd-rs#653). `TemplateAttributeRequirement(any_of=..., all_of=...)`
-takes either form: one `FormatString`, or a sequence of them (a list, a tuple
-or another `Sequence`, which the getter returns as a list). A `str` raises
+takes either form: one `FormatString`, or a sequence of them, which the
+getter returns as a list. A sequence is what PyO3 reads as one for every
+`list[...]` argument: any object other than a `dict` whose type defines
+`__getitem__` (a list, a tuple, a `collections.abc.Sequence`, or a class that
+defines only `__getitem__`), read through its iterator. A `str` raises
 `TypeError: any_of and all_of must each be a list of FormatString, or one
 FormatString for the <ListExpressionString> form, got str`. Anything else is
-refused as PyO3 refuses any `list[FormatString]` argument: an object that is
-not a `Sequence` with `TypeError: 'generator' object is not an instance of
-'Sequence'`, without being read, and a sequence with an element that is not
-a `FormatString` with `TypeError: 'int' object is not an instance of
-'FormatString'`. An error the caller's sequence raises while it is read
-(from `__iter__` or `__getitem__`, a `TypeError` included) propagates
-unchanged; one from `__len__` is ignored, as PyO3 ignores it for every list
-argument.
+refused as PyO3 refuses any `list[FormatString]` argument:
+
+1. An object that is not a sequence (a `dict`, a generator, an int) with
+   `TypeError: 'generator' object is not an instance of 'Sequence'`, without
+   being read.
+2. A sequence with an element that is not a `FormatString` with
+   `TypeError: 'int' object is not an instance of 'FormatString'`.
+3. An error the caller's sequence raises while it is read, from `__iter__`
+   or `__getitem__` (a `TypeError` included), propagates unchanged.
+4. An error from its `__len__` is ignored, as PyO3 ignores it for every list
+   argument.
+5. An error the caller's metaclass raises while PyO3 reads the refused
+   type's `__qualname__` for one of the messages above is discarded, and the
+   message names `'<failed to extract type name>'`, as for every list
+   argument. (The `environment_templates` message, which the bindings write,
+   lets that error propagate instead.)
 
 `name` is `@fmtstring` (§3.3.1, §3.3.2): `"{{Param.FleetAttribute}}"` is a
 valid template-time name, and the §3.3.1.1 / §3.3.2.1 capability-name

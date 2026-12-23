@@ -1207,9 +1207,12 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyAttributeValuesArg {
                  for the <ListExpressionString> form, got str",
             ));
         }
-        // Anything else is a sequence of FormatString, refused as PyO3
-        // refuses any `list[FormatString]` argument, and any error the
-        // caller's object raises while it is read propagates unchanged.
+        // Anything else goes to PyO3's `Vec` extraction, with its messages
+        // and errors: an error the caller's object raises from `__iter__` or
+        // `__getitem__` propagates unchanged, one from `__len__` is ignored,
+        // and one a metaclass raises while PyO3 names a refused type is
+        // discarded (`'<failed to extract type name>'`), as for every
+        // `list[...]` argument of the bindings.
         obj.extract::<Vec<PyFormatString>>().map(Self::List)
     }
 }
