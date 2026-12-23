@@ -590,12 +590,12 @@ regex compiled when the cache is full counts the same while its function
 runs, and the cache drops entries when a value needs their memory. So every
 regex function needs room for one entry: under a 500 kB limit
 `re_search('abc', 'b') != null` fails with `Expression memory usage (1048777
-bytes) exceeded limit (500000 bytes)`, where before 0.19.0 it ran uncached.
+bytes) exceeded limit (500000 bytes)`.
 A cache miss costs at least `64 + len(pattern)` operations, more for a
 pattern whose program is larger, and a search its estimated cost
 (openjd-rs `specs/expr/evaluator.md`, "Operation Counting");
-`re_search('a' * 500, r'b')` is 78 operations, where before it was 7. A larger
-`memory_limit` no longer fails where a smaller one passes.
+`re_search('a' * 500, r'b')` is 78 operations. A larger `memory_limit`
+does not fail where a smaller one passes.
 
 ### `EvalResult`
 

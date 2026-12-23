@@ -59,16 +59,19 @@ mirror the underlying Rust crate's organization. The top-level
 `openjd.model._v1` re-exports the *entry points* (decode/create
 functions, the `SpecificationRevision` and
 `TemplateSpecificationVersion` enums, and the cross-cutting types
-`ModelProfile`, `CallerLimits`, `DocumentType`), but **does not**
-re-export the structural pyclasses — those live in their respective
-submodules. Examples in this spec import each symbol from its
-canonical location.
+`ModelProfile`, `CallerLimits`, `DocumentType`), and the two types the
+attached-Environment-Template functions take and return,
+`AttachedEnvironmentTemplate` (also in `.template`) and
+`SubmissionWarning` (also in `.job`), as openjd-model exports them at its
+crate root next to those functions. It **does not** re-export the other
+structural pyclasses — those live in their respective submodules.
+Examples in this spec import each symbol from its canonical location.
 
 | Submodule | Contents |
 |---|---|
-| `openjd.model._v1` (top level) | Entry-point functions (`decode_job_template`, `decode_job_template_str`, `decode_environment_template`, `decode_environment_template_str`, `create_job`, `preprocess_job_parameters`, `merge_job_parameter_definitions`, `evaluate_let_bindings`), the `CallerLimits` and `ModelProfile` cross-cutting types, `DocumentType` (also in `.types`), the Rust pyclass enums `SpecificationRevision` and `TemplateSpecificationVersion` (re-exported from `openjd._openjd_rs`; behave like `str`-Enums with lowercase variant names — see their dedicated sections below), and the capability-validation helpers (`validate_amount_capability_name`, `validate_attribute_capability_name`, `standard_amount_capability_names`, `standard_attribute_capability_names`, `standard_attribute_capabilities`). **Explicitly NOT exposed at v1**: the v0 names `ParameterValue`, `ParameterValueType`, `ValueReferenceConstants`, `CancelationMethodTerminate`, `CancelationMethodNotifyThenTerminate`, `CompatibilityError`, `CommandString`, `ArgString`, `EmbeddedFileText`, `EmbeddedFiles`, `StepDependencyGraphNode`, `StepDependencyGraphStepToStepEdge`, `FormatStringError`, `RevisionExtensions`, and the legacy `openjd.expr` re-exports (`SymbolTable`, `FormatString`, `RangeExpr`, `ExpressionError`). Use the canonical locations: `openjd.model._v1.types` (parameter types/values, `JobParameterValue`/`TaskParameterValue`, `JobParameterType`/`TaskParameterType`); `openjd.model._v1.template` / `openjd.model._v1.job` (structural pyclasses, `EmbeddedFile`, `StepDependencyEdge`); `openjd.model._v1.errors` (`DecodeValidationError`, `ModelValidationError`, `UnsupportedSchema`); and `openjd.expr` (expression-layer types). For revision/extensions information, use `ModelProfile.from_strings(revision, extensions)` directly — `RevisionExtensions` was a v0 wrapper that no longer has a v1 counterpart. The `openjd.model._v1.v2023_09` submodule is also gone — it was a v0-shaped per-revision compat shim with no Rust-API counterpart; structural pyclasses live in their canonical submodules (`_v1.template`, `_v1.job`, `_v1.types`, `_v1.errors`) and revision is a property of types, not a namespace. |
-| `openjd.model._v1.template` | Template-time pyclasses returned by `decode_*_template`: `JobTemplate`, `EnvironmentTemplate`, `StepTemplate`, `Action`, `EmbeddedFile`, the 12 typed job-parameter-definition variants (`JobStringParameterDefinition`, `JobIntParameterDefinition`, `JobFloatParameterDefinition`, `JobPathParameterDefinition`, `JobBoolParameterDefinition`, `JobRangeExprParameterDefinition`, `JobListStringParameterDefinition`, `JobListPathParameterDefinition`, `JobListIntParameterDefinition`, `JobListFloatParameterDefinition`, `JobListBoolParameterDefinition`, `JobListListIntParameterDefinition`), the typed task-parameter-definition variants, and the `*UserInterface` pyclasses. |
-| `openjd.model._v1.job` | Job-time pyclasses returned by `create_job`: `Job`, `Step`, `StepScript`, `StepActions`, `Action`, `Environment`, `StepParameterSpace`, `StepParameterSpaceIterator`, `StepDependencyGraph`, the typed task-parameter pyclasses, and the job-time `EmbeddedFile`. |
+| `openjd.model._v1` (top level) | Entry-point functions (`decode_job_template`, `decode_job_template_str`, `decode_environment_template`, `decode_environment_template_str`, `create_job`, `preprocess_job_parameters`, `merge_job_parameter_definitions`, `evaluate_let_bindings`, and for ENV_PARAMS `check_environment_templates` and `known_environment_statuses`), `AttachedEnvironmentTemplate` (also in `.template`) and `SubmissionWarning` (also in `.job`), the `CallerLimits` and `ModelProfile` cross-cutting types, `DocumentType` (also in `.types`), the Rust pyclass enums `SpecificationRevision` and `TemplateSpecificationVersion` (re-exported from `openjd._openjd_rs`; behave like `str`-Enums with lowercase variant names — see their dedicated sections below), and the capability-validation helpers (`validate_amount_capability_name`, `validate_attribute_capability_name`, `standard_amount_capability_names`, `standard_attribute_capability_names`, `standard_attribute_capabilities`). **Explicitly NOT exposed at v1**: the v0 names `ParameterValue`, `ParameterValueType`, `ValueReferenceConstants`, `CancelationMethodTerminate`, `CancelationMethodNotifyThenTerminate`, `CompatibilityError`, `CommandString`, `ArgString`, `EmbeddedFileText`, `EmbeddedFiles`, `StepDependencyGraphNode`, `StepDependencyGraphStepToStepEdge`, `FormatStringError`, `RevisionExtensions`, and the legacy `openjd.expr` re-exports (`SymbolTable`, `FormatString`, `RangeExpr`, `ExpressionError`). Use the canonical locations: `openjd.model._v1.types` (parameter types/values, `JobParameterValue`/`TaskParameterValue`, `JobParameterType`/`TaskParameterType`); `openjd.model._v1.template` / `openjd.model._v1.job` (structural pyclasses, `EmbeddedFile`, `StepDependencyEdge`); `openjd.model._v1.errors` (`DecodeValidationError`, `ModelValidationError`, `UnsupportedSchema`); and `openjd.expr` (expression-layer types). For revision/extensions information, use `ModelProfile.from_strings(revision, extensions)` directly — `RevisionExtensions` was a v0 wrapper that no longer has a v1 counterpart. The `openjd.model._v1.v2023_09` submodule is also gone — it was a v0-shaped per-revision compat shim with no Rust-API counterpart; structural pyclasses live in their canonical submodules (`_v1.template`, `_v1.job`, `_v1.types`, `_v1.errors`) and revision is a property of types, not a namespace. |
+| `openjd.model._v1.template` | Template-time pyclasses returned by `decode_*_template`: `JobTemplate`, `EnvironmentTemplate`, `StepTemplate`, `Action`, `EmbeddedFile`, the 12 typed job-parameter-definition variants (`JobStringParameterDefinition`, `JobIntParameterDefinition`, `JobFloatParameterDefinition`, `JobPathParameterDefinition`, `JobBoolParameterDefinition`, `JobRangeExprParameterDefinition`, `JobListStringParameterDefinition`, `JobListPathParameterDefinition`, `JobListIntParameterDefinition`, `JobListFloatParameterDefinition`, `JobListBoolParameterDefinition`, `JobListListIntParameterDefinition`), the typed task-parameter-definition variants, the `*UserInterface` pyclasses, and the ENV_PARAMS template-time types (`AttachedEnvironmentTemplate`, `EnvironmentActivation`, `EnvironmentParameterDefinition`, `ExprField`). |
+| `openjd.model._v1.job` | Job-time pyclasses returned by `create_job`: `Job`, `Step`, `StepScript`, `StepActions`, `Action`, `Environment`, `StepParameterSpace`, `StepParameterSpaceIterator`, `StepDependencyGraph`, the typed task-parameter pyclasses, the job-time `EmbeddedFile`, and the ENV_PARAMS job-time types (`Document`, `EnvironmentRef`, `EnvironmentParameterValues`, `StepEnvironmentStatuses`, `StepEnvironmentStatus`, `EnvironmentStatus`, `EnvironmentScope`, `SupersedingEnvironment`, `OptionalEntryNotFound`, `DiscardedHostRequirement`, `HostRequirementKind`, `SubmissionWarning`) and `is_environment_parameter_symbol`. |
 | `openjd.model._v1.types` | Cross-cutting types: `JobParameterType`, `JobParameterValue`, `TaskParameterType`, `TaskParameterValue`, `DocumentType`, `ModelProfile`, `ModelExtension`, `SpecificationRevision`, `TemplateSpecificationVersion`, `CallerLimits`, `ValidationContext`. |
 | `openjd.model._v1.errors` | Exception classes raised by decode/create paths: `DecodeValidationError`, `ModelValidationError`, `UnsupportedSchema`. |
 
@@ -346,6 +349,9 @@ AttachedEnvironmentTemplate.MAX_LABEL_LEN        # 1024
 AttachedEnvironmentTemplate.is_valid_label(s)    # bool
 ```
 
+An `AttachedEnvironmentTemplate` compares by identity, as `EnvironmentTemplate`
+does, and does not pickle.
+
 A `label`, typically the file the template was read from, names the
 document in messages and in `Document`, in place of
 `EnvironmentTemplate[i]`, so an error path reads
@@ -365,9 +371,9 @@ EnvironmentTemplate or an AttachedEnvironmentTemplate, got str`.
 job creation decides each Step's Environments and computes the values it
 enters them with (see "ENV_PARAMS at job creation" below). An error in an
 attached document is a `ModelValidationError` for `Submission`, with paths
-starting with the document's name. Before, `create_job` read the
-Environment Templates only for their Job Parameter definitions. v0 does the
-same as before and has no labels.
+starting with the document's name. v0's `create_job` reads the
+Environment Templates only for their Job Parameter definitions, and has no
+labels.
 
 #### `preprocess_job_parameters`
 
@@ -459,10 +465,8 @@ following keys:
   (``"INT"``, ``"PATH"``, ``"STRING"``, …).
 * ``source`` (``str``) — the document the definition came from:
   ``"JobTemplate"``, or the attachment's label, else
-  ``"EnvironmentTemplate[i]"``. Before openjd-model 0.19.0
-  (openjd-rs#680) an Environment Template's was
-  ``"EnvironmentTemplate '<environment name>'"``, and a conflict message
-  named it the same way.
+  ``"EnvironmentTemplate[i]"`` (openjd-rs#680); a conflict message names
+  it the same way.
 * ``default`` (present only if the source template provided a
   default) — the default value, in its native Python type
   (``int`` / ``float`` / ``str`` / ``list`` / …) per the
@@ -521,7 +525,9 @@ str(w)        # "<path>: <message>"
 `SubmissionWarning` (in `openjd.model._v1.job`, and at the top level of
 `openjd.model._v1` with `AttachedEnvironmentTemplate`, as openjd-model's crate
 root exports both) mirrors openjd-model's `SubmissionWarning`; its `path` is
-the path joined as error paths are.
+the path joined as error paths are. Two compare equal when `path` and
+`message` are; it is not hashable, as openjd-model derives `Eq` and not
+`Hash` for it.
 
 It returns the warnings: an attached Environment that no `environment:`
 entry can reach because a `jobEnvironments` or `stepEnvironments` entry has
@@ -1099,7 +1105,12 @@ document job creation recorded (`job.job_environment_documents`,
 `job.entered_job_environments(step)`, `StepEnvironmentStatus.document`) rather
 than building an Environment Template's: `Document.environment_template(index=0)`
 without its label finds nothing. `Document.job_template()` is safe to build. A
-document or name the Job doesn't have gives `None` or `False`. `EnvironmentRef(*,
+document or name the Job doesn't have gives `None` from
+`environment_parameters_for`, and `False` from `enters_job_environment`,
+except on a Step whose `environment_statuses` is `None` (no document of the
+Job lists ENV_PARAMS): its Sessions enter every Environment of the Job, so
+`enters_job_environment` is `True` for any document and name, as in
+openjd-model. `EnvironmentRef(*,
 document, environment)` names one Environment of the Job; Environment names
 are unique within a document, not across documents, so a consumer keys an
 Environment on both. Both pickle.
@@ -1423,8 +1434,8 @@ parse.
 The getter returns a new `dict` with keys in byte-wise order, since the crate
 keeps the map sorted. A `StepDependency` pickles with every field.
 
-The job-time `openjd.model._v1.job.StepDependency` is unchanged: `create_job`
-keeps the `dependsOn` and `step` entries, as `depends_on`. The
+The job-time `openjd.model._v1.job.StepDependency` has no ENV_PARAMS
+field: `create_job` keeps the `dependsOn` and `step` entries, as `depends_on`. The
 `environment:` entries decide the Step's Environments instead
 (`Step.environment_statuses`).
 
@@ -1511,8 +1522,8 @@ the `dict` it decodes from, with a number written as a string (a FLOAT
 `default` of `"1.50"`) kept as that string.
 
 `ModelExtension.ENV_PARAMS` names the extension, and `ModelExtension.from_str`
-and `ModelProfile.from_strings` parse `"ENV_PARAMS"` (before openjd-model
-0.19.0 they did not). `ModelExtension.ALL` includes it.
+and `ModelProfile.from_strings` parse `"ENV_PARAMS"`. `ModelExtension.ALL`
+includes it.
 
 ### `SimpleAction` (FEATURE_BUNDLE_1)
 

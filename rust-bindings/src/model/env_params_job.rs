@@ -1038,6 +1038,12 @@ impl PySubmissionWarning {
     /// (``steps[1] -> dependencies[0] -> environment``).
     #[getter]
     fn path(&self) -> String {
+        // openjd-model writes a SubmissionWarning as `"{path}: {message}"`
+        // (`impl Display for SubmissionWarning` in
+        // `job/create_job/environment_templates.rs`) and keeps its path
+        // joiner `pub(crate)`, so the path is the text before that suffix.
+        // `test_an_optional_entry_that_names_nothing_is_a_warning` pins
+        // `path` and `str()` together.
         let text = self.inner.to_string();
         let suffix = format!(": {}", self.inner.message);
         text.strip_suffix(&suffix).unwrap_or(&text).to_string()

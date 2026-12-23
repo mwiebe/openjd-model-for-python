@@ -20,6 +20,8 @@ type in the wrong place.
 
 from __future__ import annotations
 
+import importlib
+
 import pytest
 
 from openjd import _openjd_rs
@@ -306,6 +308,27 @@ class TestPyClassModules:
         ), f"repr(type({class_name}(...))) = {rendered!r}, expected to contain {expected_fqn!r}"
 
     # ── regression guards ──
+
+    @pytest.mark.parametrize(
+        ("class_name", "expected_module"),
+        sorted(EXPECTED_MODULES.items()),
+        ids=lambda v: v,
+    )
+    def test_class_is_importable_from_its_module(
+        self, class_name: str, expected_module: str
+    ) -> None:
+        # GIVEN a pyclass that reports `expected_module`
+        if expected_module.startswith("openjd.sessions."):
+            pytest.importorskip("openjd.sessions._v1")
+        module = importlib.import_module(expected_module)
+        # THEN that module exports it under its name, so the wrapper's
+        # re-export and the module the class reports agree (pickle and the
+        # interface spec both look the class up there).
+        assert getattr(module, class_name, None) is getattr(_openjd_rs, class_name), (
+            f"{expected_module} does not export {class_name}; add it to the wrapper's "
+            "imports and __all__."
+        )
+        assert class_name in getattr(module, "__all__", (class_name,))
 
     def test_no_pyclass_reports_builtins(self) -> None:
         """Regression guard: catch any new pyclass added without `module = ...`.

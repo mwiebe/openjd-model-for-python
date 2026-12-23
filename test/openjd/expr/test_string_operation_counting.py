@@ -97,11 +97,10 @@ class TestStringOperationCounting:
         assert result.operation_count == 7
 
     def test_regex_search(self) -> None:
-        """re_search() counts string ops on the input string and pattern, and
-        since openjd-expr 0.19.0 (openjd-rs#644) a compile charges at least 64
-        plus its program size or pattern length, and a search its estimated
-        cost (openjd-rs ``specs/expr/evaluator.md``, "Operation Counting").
-        Before, the compile charged one op per pattern byte, for 7 in all."""
+        """re_search() counts string ops on the input string and pattern; a
+        compile charges at least 64 plus its program size or pattern length,
+        and a search its estimated cost (openjd-rs#644; openjd-rs
+        ``specs/expr/evaluator.md``, "Operation Counting")."""
         result = parse_expression("re_search('a' * 500, r'b')").evaluate_with_metrics()
         assert result.operation_count == 78
 

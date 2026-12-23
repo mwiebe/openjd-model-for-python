@@ -1201,21 +1201,23 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyAttributeValuesArg {
             return Ok(Self::List(items));
         }
         let mut type_name = obj.get_type().name()?.to_string();
-        // Name the first element that is not a FormatString, for a sequence
-        // (not a str, whose elements are characters).
-        let items = if obj.is_instance_of::<pyo3::types::PyString>() {
-            None
+        // Name the first element that is not a FormatString, for a list or a
+        // tuple only. Their items are read by index up to their length, so
+        // the scan ends; any other object (a generator, an iterator, or a
+        // Sequence whose `__iter__` never ends) would be iterated without a
+        // bound, and only to write this message.
+        let first_bad = if let Ok(list) = obj.cast::<PyList>() {
+            list.iter()
+                .find(|item| item.extract::<PyFormatString>().is_err())
+        } else if let Ok(tuple) = obj.cast::<pyo3::types::PyTuple>() {
+            tuple
+                .iter()
+                .find(|item| item.extract::<PyFormatString>().is_err())
         } else {
-            obj.try_iter().ok()
+            None
         };
-        if let Some(items) = items {
-            for item in items {
-                let item = item?;
-                if item.extract::<PyFormatString>().is_err() {
-                    type_name = format!("{type_name} containing {}", item.get_type().name()?);
-                    break;
-                }
-            }
+        if let Some(item) = first_bad {
+            type_name = format!("{type_name} containing {}", item.get_type().name()?);
         }
         Err(pyo3::exceptions::PyTypeError::new_err(format!(
             "any_of and all_of must each be a list of FormatString, or one FormatString for \

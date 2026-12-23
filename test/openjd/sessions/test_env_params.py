@@ -197,6 +197,45 @@ def test_a_symbol_table_with_both_names_for_a_value_is_bound_as_given(tmp_path: 
         session.cleanup()
 
 
+def test_path_values_are_mapped_to_the_hosts_path_format(tmp_path: Path) -> None:
+    # The two tests above map to a POSIX destination, so they skip on
+    # Windows. Here the destination is in the host's format, as
+    # openjd-sessions' own portable tests choose it, so the same mapping of
+    # Env.Param and the raw Env.RawParam run on every platform.
+    windows = sys.platform == "win32"
+    destination = "C:\\dst" if windows else "/dst"
+    mapped_a, mapped_b = ("C:\\dst\\a", "C:\\dst\\b") if windows else ("/dst/a", "/dst/b")
+    out = tmp_path / "out.txt"
+    job = _job(out)
+    table = _table(
+        [
+            {"name": "Env.Param.Seats", "type": "int", "value": "7"},
+            {"name": "Env.RawParam.Dir", "type": "string", "value": "/src/a"},
+            {"name": "Env.RawParam.Dirs", "type": "list[string]", "value": ["/src/b"]},
+            {"name": "Env.RawParam.Seats", "type": "int", "value": "7"},
+        ]
+    )
+    session = Session(
+        session_id="s",
+        job_parameter_values={},
+        session_root_directory=str(tmp_path),
+        path_mapping_rules=[
+            PathMappingRule(
+                source_path_format=PathFormat.POSIX,
+                source_path="/src",
+                destination_path=destination,
+            )
+        ],
+    )
+    try:
+        session.enter_environment(environment=job.job_environments[0], resolved_symtab=table)
+        _settle(session)
+        _assert_succeeded(session)
+        assert out.read_text() == f"enter|7|{mapped_a}|/src/a|{mapped_b}|/src/b|7\n"
+    finally:
+        session.cleanup()
+
+
 def test_an_environment_without_parameters_enters_with_its_own_symbol_table(tmp_path: Path) -> None:
     out = tmp_path / "out.txt"
     job = _job(out)

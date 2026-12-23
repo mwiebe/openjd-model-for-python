@@ -253,15 +253,14 @@ def test_an_environment_template_wrap_hook_sees_its_own_parameters(
     tmp_path: Path, from_create_job: bool
 ) -> None:
     """A wrap hook reads its own ``Param.*`` from the wrap Environment's symbol
-    table. Since openjd-rs#632 a Job Environment from ``create_job`` is entered
-    with its own filtered symbol table, so a wrap Environment with no symbol
-    table of its own lost ``Param.Prefix`` and the enter failed with
-    ``Undefined variable: 'Param.Prefix'``.
-    ``create_environment(..., job_parameter_values=...)``
-    gives the wrap Environment the symbol table ``openjd run`` gives it. Since
-    openjd-model 0.19.0 (openjd-rs#680) ``create_job`` attaches the
-    Environment Template, so ``job.job_environments`` starts with the wrap
-    Environment, which has a symbol table of its own."""
+    table. A Job Environment from ``create_job`` is entered with its own
+    filtered symbol table (openjd-rs#632), so a wrap Environment without a
+    symbol table of its own has no ``Param.Prefix``.
+    ``create_environment(..., job_parameter_values=...)`` gives the wrap
+    Environment the symbol table ``openjd run`` gives it, and ``create_job``
+    attaches the Environment Template (openjd-rs#680), so
+    ``job.job_environments`` starts with the wrap Environment and its own
+    symbol table."""
     out = tmp_path / "out.txt"
     env_template = decode_environment_template(
         supported_extensions=["WRAP_ACTIONS", "EXPR"],
@@ -460,3 +459,54 @@ def test_a_step_without_a_symbol_table_array_does_not_deserialize(value: Any, er
     with pytest.raises(ValueError) as excinfo:
         deserialize_step(step)
     assert str(excinfo.value).startswith(f"failed to deserialize Step: {error} at line ")
+
+
+def test_a_path_job_parameters_raw_param_comes_from_the_symbol_table(tmp_path: Path) -> None:
+    """The Session builds only the path-mapped ``Param.*`` of a PATH job
+    parameter; ``RawParam.*`` is the symbol table's, as ``create_job`` writes
+    it: a string, so ``RawParam.P.upper()`` works."""
+    out = tmp_path / "out.txt"
+    job_template = decode_job_template(
+        template={
+            "specificationVersion": "jobtemplate-2023-09",
+            "extensions": ["EXPR"],
+            "name": "J",
+            "parameterDefinitions": [{"name": "P", "type": "PATH"}],
+            "steps": [
+                {
+                    "name": "S",
+                    "script": {
+                        "actions": {
+                            "onRun": _writer(out, "{{Param.P}}", "{{ RawParam.P.upper() }}")
+                        }
+                    },
+                }
+            ],
+        },
+        supported_extensions=["EXPR"],
+    )
+    step = create_job(job_template=job_template, job_parameter_values={"P": "/a/b"}).steps[0]
+    assert json.loads(step.resolved_symtab.to_json_str()) == [
+        {"name": "RawParam.P", "type": "string", "value": "/a/b"}
+    ]
+    session = Session(
+        session_id="s",
+        job_parameter_values={"P": {"type": "PATH", "value": "/a/b"}},
+        session_root_directory=str(tmp_path),
+    )
+    try:
+        session.run_task(step_script=step.script, resolved_symtab=step.resolved_symtab)
+        _settle(session)
+        _assert_succeeded(session)
+        assert out.read_text() == "/a/b|/A/B\n"
+        # Without the symbol table's entry, RawParam.P is undefined.
+        session.run_task(
+            step_script=step.script, resolved_symtab=SerializedSymbolTable.from_json_str("[]")
+        )
+        _settle(session)
+        status = session.action_status
+        assert status is not None and status.state == ActionState.FAILED
+        assert status.fail_message is not None
+        assert "Undefined variable: 'RawParam.P'" in status.fail_message
+    finally:
+        session.cleanup()

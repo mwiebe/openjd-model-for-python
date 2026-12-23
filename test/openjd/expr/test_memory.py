@@ -362,9 +362,9 @@ class TestRegexCacheMemory:
         assert result.peak_memory >= self.MIB
 
     def test_a_regex_needs_room_for_one_entry(self) -> None:
-        """Before openjd-expr 0.19.0 a pattern that did not fit the budget was
-        compiled for the call and not charged, so this passed with a peak
-        under 1000 bytes."""
+        """A regex function charges at least one compiled cache entry
+        (1 MiB plus the pattern), even when the pattern does not fit the
+        budget, so a 500 kB limit fails."""
         expr = parse_expression("re_search('abc', 'b') != null")
         assert expr.evaluate_with_metrics().peak_memory >= 1 << 20
         with pytest.raises(ExpressionError) as excinfo:
@@ -374,10 +374,8 @@ class TestRegexCacheMemory:
         )
 
     def test_a_larger_memory_limit_never_fails_where_a_smaller_one_passes(self) -> None:
-        """Before openjd-expr 0.19.0 the choice to cache was made at compile
-        time, so the 300 kB limit passed (the pattern was left uncached and
-        not charged) and the larger one failed. Now a regex always needs room
-        for one entry, and a cached one gives way to values."""
+        """A regex always needs room for one entry, so the 300 kB limit fails,
+        and a cached one gives way to values, so the larger limit passes."""
         text = "re_search('abc', 'b') != null and len(string(round(1.0, 200000))) > 0"
         expr = parse_expression(text)
         with pytest.raises(ExpressionError) as excinfo:
@@ -386,10 +384,8 @@ class TestRegexCacheMemory:
         assert expr.evaluate(memory_limit=1_098_576).item() is True
 
     def test_a_cached_regex_is_evicted_for_a_value(self) -> None:
-        """The cached pattern and the list do not fit 1.5 MB together. Before
-        openjd-expr 0.19.0 this failed with ``Expression memory usage (1572929
-        bytes) exceeded limit (1500000 bytes)``; now the cache drops the entry
-        when the list needs its memory."""
+        """The cached pattern and the list do not fit 1.5 MB together, so the
+        cache drops the entry when the list needs its memory."""
         alone = "len([x for x in range(4000)]) > 0"
         assert parse_expression(alone).evaluate(memory_limit=1_500_000).item() is True
 

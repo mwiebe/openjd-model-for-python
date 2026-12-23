@@ -519,7 +519,7 @@ Verify action status, progress, stdout capture.
 
 ```toml
 # rust-bindings/Cargo.toml additions
-openjd-sessions = "0.13.0"
+openjd-sessions = "0.14.0"
 tokio = { version = "1", features = ["rt", "process", "io-util", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 ```
@@ -543,11 +543,22 @@ This preserves the existing log output that the worker agent and CLI parse.
 
 ## Compatibility
 
-The Python `Session` class signature stays the same. Callers (worker agent,
-CLI `openjd run`) don't need changes. Internal implementation moves from
-Python subprocess management to Rust async subprocess management.
+The v1 `Session` keeps the v0 `Session`'s constructor and method names.
+Internal implementation moves from Python subprocess management to Rust async
+subprocess management.
 
-Breaking changes:
+Breaking changes against the pure-Python `openjd.sessions.Session` (v0):
+- `enter_environment` and `run_task` require `resolved_symtab`, the action's
+  full symbol table, where v0 takes it as optional (`None` by default) and
+  builds the symbol table from the session's `job_parameter_values`. The v1
+  session builds no `Param.*` or `RawParam.*` from `job_parameter_values`
+  except the path-mapped `Param.*` of PATH and LIST[PATH] parameters, so an
+  Environment Template entered with `resolved_symtab=env.resolved_symtab`
+  from `create_environment(...)` without `job_parameter_values`, whose
+  `onEnter` reads `{{Param.S}}`, fails the action with `Undefined variable:
+  'Param.S'` where v0 succeeds. Callers pass `environment.resolved_symtab`
+  or `step.resolved_symtab` from `create_job` (see `enter_environment` and
+  `run_task` above).
 - `ActionState` becomes a Rust enum (not `str, Enum`) — string comparison
   like `state == "running"` breaks, must use `state == ActionState.RUNNING`
 - Internal types (`ScriptRunnerState`, `ActionMonitoringFilter`) are no

@@ -15,14 +15,17 @@ from __future__ import annotations
 import copy
 import json
 import pickle
+import subprocess
+import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import pytest
 
 import openjd.model._v1
 
 from openjd.model._v1 import (
+    CallerLimits,
     check_environment_templates,
     create_job,
     decode_environment_template,
@@ -43,6 +46,7 @@ from openjd.model._v1.job import (
     is_environment_parameter_symbol,
 )
 from openjd.model._v1.template import AttachedEnvironmentTemplate, TemplateAttributeRequirement
+from openjd.model._v1.types import ValidationContext
 from openjd.expr import FormatString, SerializedSymbolTable
 
 _EXTS = ["EXPR", "ENV_PARAMS"]
@@ -822,3 +826,268 @@ class TestAttributeValuesExpression:
             "any_of and all_of must each be a list of FormatString, or one FormatString for "
             "the <ListExpressionString> form, got list containing int"
         )
+
+    @pytest.mark.parametrize(
+        "value, got",
+        [
+            pytest.param("linux", "str", id="str"),
+            pytest.param(
+                [FormatString("a"), 1, "x"], "list containing int", id="first-bad-of-list"
+            ),
+            pytest.param((FormatString("a"), "x"), "tuple containing str", id="tuple"),
+            pytest.param({"a": 1}, "dict", id="dict"),
+        ],
+    )
+    def test_the_message_names_the_type_and_the_first_bad_element(
+        self, value: object, got: str
+    ) -> None:
+        with pytest.raises(TypeError) as excinfo:
+            TemplateAttributeRequirement(name=FormatString("attr.x"), any_of=value)  # type: ignore[arg-type]
+        assert str(excinfo.value) == (
+            "any_of and all_of must each be a list of FormatString, or one FormatString for "
+            f"the <ListExpressionString> form, got {got}"
+        )
+
+    def test_an_iterable_that_is_not_a_sequence_is_refused_without_reading_it(self) -> None:
+        # A generator is not a Sequence, so it is refused; writing the message
+        # must not iterate it, or an endless one would never return.
+        read: list[int] = []
+
+        def items() -> Iterator[FormatString]:
+            for i in range(3):
+                read.append(i)
+                yield FormatString("a")
+
+        with pytest.raises(TypeError) as excinfo:
+            TemplateAttributeRequirement(name=FormatString("attr.x"), any_of=items())  # type: ignore[arg-type]
+        assert str(excinfo.value) == (
+            "any_of and all_of must each be a list of FormatString, or one FormatString for "
+            "the <ListExpressionString> form, got generator"
+        )
+        assert read == []
+
+    def test_an_endless_iterable_is_refused(self) -> None:
+        # Run in a subprocess: before the fix the call never returned and
+        # ignored SIGINT, so it would hang the test run.
+        code = (
+            "import itertools\n"
+            "from openjd.expr import FormatString\n"
+            "from openjd.model._v1.template import TemplateAttributeRequirement\n"
+            "try:\n"
+            "    TemplateAttributeRequirement(name=FormatString('attr.x'), "
+            "all_of=itertools.repeat(FormatString('a')))\n"
+            "except TypeError as e:\n"
+            "    print(e)\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, timeout=20
+        )
+        assert done.returncode == 0, done.stderr
+        assert done.stdout.strip().endswith("form, got repeat")
+
+    def test_each_argument_fills_its_own_field(self) -> None:
+        req = TemplateAttributeRequirement(
+            name=FormatString("attr.x"),
+            any_of=[FormatString("a")],
+            all_of=FormatString("{{ ['b'] }}"),
+        )
+        assert isinstance(req.any_of, list)
+        assert [v.raw() for v in req.any_of] == ["a"]
+        assert isinstance(req.all_of, FormatString)
+        assert req.all_of.raw() == "{{ ['b'] }}"
+
+
+class TestJobSideTypeDetails:
+    """Each value, name, repr, hash and pickle of the job-side types."""
+
+    def test_values_equal_compares_the_values_by_type_and_text(self) -> None:
+        def values_for(seats: int, scale: str) -> EnvironmentParameterValues:
+            template = copy.deepcopy(_JOB_TEMPLATE)
+            template["steps"][0]["dependencies"][0]["parameters"] = {
+                "Seats": seats,
+                "Scale": scale,
+            }
+            job = create_job(job_template=_job_template(template), job_parameter_values={})
+            values = job.steps[0].environment_parameters_for(document=_JT, environment="Lic")
+            assert values is not None
+            return values
+
+        written = values_for(4, "3.10")
+        assert written.values_equal(values_for(4, "3.10")) is True
+        # A FLOAT by the text it was written with, an INT by its value.
+        assert written.values_equal(values_for(4, "3.1")) is False
+        assert written.values_equal(values_for(5, "3.10")) is False
+        # Document and Environment name are not compared.
+        renamed = EnvironmentParameterValues(
+            document=_CONDA, environment="Other", values=written.values
+        )
+        assert renamed != written
+        assert renamed.values_equal(written) is True
+
+    def test_environment_ref_fields_and_hash(self) -> None:
+        ref = EnvironmentRef(document=_CONDA, environment="Conda")
+        assert (ref.document, ref.environment) == (_CONDA, "Conda")
+        again = EnvironmentRef(document=_CONDA, environment="Conda")
+        assert hash(again) == hash(ref)
+        assert {again, ref} == {ref}
+        assert ref != EnvironmentRef(document=_CONDA, environment="Other")
+
+    def test_an_environments_discarded_host_requirement_names_the_environment(self) -> None:
+        template = {
+            "specificationVersion": "jobtemplate-2023-09",
+            "extensions": _EXTS,
+            "name": "J",
+            "jobEnvironments": [
+                {
+                    "name": "G",
+                    "hostRequirements": {"attributes": [{"name": "attr.x", "anyOf": "{{ None }}"}]},
+                    "variables": {"A": "1"},
+                }
+            ],
+            "steps": [{"name": "S", "script": _ON_RUN}],
+        }
+        step = create_job(job_template=_job_template(template), job_parameter_values={}).steps[0]
+        [discarded] = step.discarded_host_requirements
+        assert discarded.environment == EnvironmentRef(document=_JT, environment="G")
+        assert (discarded.kind, discarded.name) == (HostRequirementKind.ATTRIBUTE, "attr.x")
+        assert repr(discarded) == (
+            "DiscardedHostRequirement(environment=EnvironmentRef(document=Document.job_template(), "
+            'environment="G"), kind=HostRequirementKind.ATTRIBUTE, name="attr.x")'
+        )
+
+    def test_a_discarded_amount_and_an_optional_entry_read_from_json(self) -> None:
+        step = deserialize_step(
+            {
+                "name": "S",
+                "resolvedSymTab": [],
+                "script": _ON_RUN,
+                "discardedHostRequirements": [{"kind": "AMOUNT", "name": "amount.worker.gpu"}],
+                "environmentStatuses": {
+                    "environments": [],
+                    "optionalEntriesNotFound": [
+                        {"stepTemplateDependencyIndex": 2, "environment": "X"}
+                    ],
+                },
+            }
+        )
+        [discarded] = step.discarded_host_requirements
+        assert discarded.kind == HostRequirementKind.AMOUNT
+        assert discarded.kind.name == "AMOUNT"
+        assert repr(discarded) == (
+            "DiscardedHostRequirement(environment=None, kind=HostRequirementKind.AMOUNT, "
+            'name="amount.worker.gpu")'
+        )
+        assert step.environment_statuses is not None
+        [missing] = step.environment_statuses.optional_entries_not_found
+        assert (missing.step_template_dependency_index, missing.environment) == (2, "X")
+        assert repr(missing) == (
+            'OptionalEntryNotFound(step_template_dependency_index=2, environment="X")'
+        )
+
+    def test_status_rows_hash_by_value(self) -> None:
+        def statuses() -> Any:
+            job = create_job(job_template=_job_template(), job_parameter_values={})
+            return job.steps[1].environment_statuses
+
+        first, second = statuses(), statuses()
+        assert first is not None and second is not None
+        assert hash(first) == hash(second)
+        assert {first, second} == {first}
+        for a, b in zip(first.environments, second.environments):
+            assert hash(a) == hash(b)
+            assert {a, b} == {a}
+        [missing_a] = first.optional_entries_not_found
+        [missing_b] = second.optional_entries_not_found
+        assert hash(missing_a) == hash(missing_b)
+        assert {missing_a, missing_b} == {missing_a}
+
+    def test_a_superseding_environment_hashes_by_value(self) -> None:
+        template = {
+            "specificationVersion": "jobtemplate-2023-09",
+            "extensions": _EXTS,
+            "name": "J",
+            "jobEnvironments": [
+                {"name": "G1", "exclusiveGroup": "g", "variables": {"A": "1"}},
+                {"name": "G2", "exclusiveGroup": "g", "variables": {"A": "2"}},
+            ],
+            "steps": [{"name": "S", "script": _ON_RUN}],
+        }
+
+        def superseding() -> Any:
+            job = create_job(job_template=_job_template(template), job_parameter_values={})
+            statuses = job.steps[0].environment_statuses
+            assert statuses is not None
+            return statuses.environments[1].superseded_by
+
+        a, b = superseding(), superseding()
+        assert a is not None and hash(a) == hash(b)
+        assert {a, b} == {a}
+
+    @pytest.mark.parametrize(
+        "value, name",
+        [
+            *(
+                (getattr(EnvironmentStatus, n), n)
+                for n in (
+                    "ENTERED",
+                    "DECLINED",
+                    "DISABLED",
+                    "SUPERSEDED",
+                    "NOT_KNOWN",
+                    "UNRECOGNIZED",
+                )
+            ),
+            *((getattr(EnvironmentScope, n), n) for n in ("ATTACHED", "JOB", "STEP")),
+            *((getattr(HostRequirementKind, n), n) for n in ("ATTRIBUTE", "AMOUNT")),
+        ],
+        ids=lambda v: v if isinstance(v, str) else None,
+    )
+    def test_each_enum_member_has_its_name_repr_and_pickles(self, value: Any, name: str) -> None:
+        assert value.name == name
+        assert repr(value) == f"{type(value).__name__}.{name}"
+        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+            assert pickle.loads(pickle.dumps(value, protocol=protocol)) == value
+
+    def test_submission_warning_and_unlabeled_attachment_reprs(self) -> None:
+        [warning] = check_environment_templates(job_template=_job_template())
+        assert '"' not in warning.path + warning.message
+        assert repr(warning) == (
+            f'SubmissionWarning(path="{warning.path}", message="{warning.message}")'
+        )
+        assert warning.path == "steps[1] -> dependencies[0] -> environment"
+        assert repr(AttachedEnvironmentTemplate(template=_env_template())) == (
+            "AttachedEnvironmentTemplate(label=None)"
+        )
+
+    def test_the_validation_context_limits_the_checks(self) -> None:
+        job_template = _job_template()
+        limited = ValidationContext(
+            job_template.profile, caller_limits=CallerLimits(max_eval_operations=1)
+        )
+        assert (
+            check_environment_templates(
+                job_template=job_template, environment_templates=[_env_template()]
+            )
+            == []
+        )
+        with pytest.raises(ModelValidationError) as excinfo:
+            check_environment_templates(
+                job_template=job_template,
+                environment_templates=[_env_template()],
+                validation_context=limited,
+            )
+        assert str(excinfo.value).startswith(
+            "1 validation error for Submission\n"
+            "EnvironmentTemplate[0] -> environment -> variables -> P:\n"
+            "\tFailed to parse interpolation expression at [0, 21]. "
+            "Expression operation count (2) exceeded limit (1)"
+        )
+
+
+def test_caller_limits_has_no_env_params_opt_in() -> None:
+    with pytest.raises(TypeError) as excinfo:
+        CallerLimits(accept_unreleased_env_params=True)  # type: ignore[call-arg]
+    assert str(excinfo.value) == (
+        "CallerLimits.__new__() got an unexpected keyword argument 'accept_unreleased_env_params'"
+    )
+    assert not hasattr(CallerLimits(), "accept_unreleased_env_params")
