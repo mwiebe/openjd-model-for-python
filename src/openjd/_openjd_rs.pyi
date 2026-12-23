@@ -2799,9 +2799,10 @@ class Session:
         Run a task. Non-blocking: returns once the onRun action is running.
 
         Raises `SessionError` if the session isn't `READY`, for example
-        because an earlier action failed and the session is ending-only. A
-        failure after that, such as a task parameter value that can't be
-        coerced, fails the action.
+        because an earlier action failed and the session is ending-only, or
+        if `resolved_symtab` has an `Env.Param.*` or `Env.RawParam.*` entry
+        (see below). Any other failure, such as a task parameter value that
+        can't be coerced, fails the action.
 
         Waits for the action thread, which logs through Python's `logging`,
         so don't call it while holding a lock that a logging handler takes.

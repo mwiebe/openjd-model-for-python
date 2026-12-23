@@ -126,6 +126,13 @@ def _table(entries: list[dict[str, Any]]) -> SerializedSymbolTable:
     return SerializedSymbolTable.from_json_str(json.dumps(entries))
 
 
+_INVALID = "Environment 'Lic': invalid Environment parameter values: "
+_LONG_PATH = "/src/" + "a" * 32_769
+# A long symbol is quoted shortened, as openjd-sessions quotes it.
+_LONG_NAME = "N" * 120
+_SHORT_RAW = ("Env.RawParam." + _LONG_NAME)[:50] + "..." + _LONG_NAME[-50:]
+
+
 def _raw(name: str, type_: str, value: Any) -> dict[str, Any]:
     return {"name": f"Env.RawParam.{name}", "type": type_, "value": value}
 
@@ -309,8 +316,8 @@ _IN_TASK = "The symbol table for a Task contains the Environment parameter symbo
             id="the-first-is-named",
         ),
         pytest.param(
-            [_raw("N" * 120, "int", "1")],
-            ("Env.RawParam." + "N" * 120)[:50] + "..." + "N" * 50,
+            [_raw(_LONG_NAME, "int", "1")],
+            _SHORT_RAW,
             id="a-long-symbol-is-shortened",
         ),
     ],
@@ -334,12 +341,6 @@ def test_a_task_given_environment_parameter_entries_is_refused(
     ).script
     session = _session(tmp_path)
     try:
-        with pytest.raises(SessionError) as excinfo:
-            session.run_task(step_script=script, task_parameter_values={}, resolved_symtab=table)
-        assert str(excinfo.value) == _IN_TASK.format(symbol)
-        assert session.state == SessionState.READY
-        assert session.action_status is None
-        assert not out.exists()
         # The same Task runs with a symbol table that has no such entry.
         session.run_task(
             step_script=script,
@@ -348,6 +349,14 @@ def test_a_task_given_environment_parameter_entries_is_refused(
         )
         _settle(session)
         _assert_succeeded(session)
+        before = session.action_status
+        with pytest.raises(SessionError) as excinfo:
+            session.run_task(step_script=script, task_parameter_values={}, resolved_symtab=table)
+        assert str(excinfo.value) == _IN_TASK.format(symbol)
+        # Nothing changed: the action did not start and the status is still
+        # the previous Task's.
+        assert session.state == SessionState.READY
+        assert session.action_status == before
         assert out.read_text() == "task\n"
     finally:
         session.cleanup()
@@ -398,13 +407,6 @@ def test_the_values_are_not_visible_to_another_environment(tmp_path: Path) -> No
         )
     finally:
         session.cleanup()
-
-
-_INVALID = "Environment 'Lic': invalid Environment parameter values: "
-_LONG_PATH = "/src/" + "a" * 32_769
-# A long symbol is quoted shortened, as openjd-sessions quotes it.
-_LONG_NAME = "N" * 120
-_SHORT_RAW = ("Env.RawParam." + _LONG_NAME)[:50] + "..." + _LONG_NAME[-50:]
 
 
 @pytest.mark.parametrize(
