@@ -251,9 +251,9 @@ The wheel version comes from git via `setuptools_scm`, plumbed through the in-tr
 `rust-bindings/Cargo.toml` consumes the three Rust workspace crates from crates.io:
 
 ```toml
-openjd-expr = "0.19.0"
-openjd-model = "0.19.0"
-openjd-sessions = "0.13.0"
+openjd-expr = "0.19.1"
+openjd-model = "0.20.0"
+openjd-sessions = "0.14.0"
 ```
 
 For day-to-day work — including CI — this is the source of truth. No sibling-repo checkout is needed; `cargo build --manifest-path rust-bindings/Cargo.toml` resolves the dependencies straight from the registry.

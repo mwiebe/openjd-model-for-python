@@ -303,6 +303,7 @@ Environment's variables, actions, embedded files and its own wrap hooks, and
 nothing else, and keeps them until the Environment is exited, so `onExit` sees
 them too and ignores those entries of the exit symbol table. No Environment
 parameter value is in a Task's scope, so `run_task` raises `SessionError`
+(openjd-sessions 0.14.0, openjd-rs#692)
 before the action starts, and the session stays `READY`, when its
 `resolved_symtab` has an `Env.Param.*` or `Env.RawParam.*` entry, such as an
 Environment's symbol table passed in place of `step.resolved_symtab`. The
