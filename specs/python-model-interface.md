@@ -805,7 +805,7 @@ step.stepEnvironments       # Optional[list[Environment]]
 step.dependencies           # Optional[list[StepDependency]]
 step.host_requirements      # Optional[HostRequirements] (alias: hostRequirements)
 step.resolvedBindings       # Optional[list[str]] — let binding strings
-step.resolved_symtab        # SerializedSymbolTable — the full symbol table of the Step's Tasks
+step.resolved_symtab        # SerializedSymbolTable — the job-scope symbols the Step's Tasks reference
 # ENV_PARAMS:
 step.environment_parameters         # Optional[list[EnvironmentParameterValues]]
 step.environment_statuses           # Optional[StepEnvironmentStatuses]
@@ -1163,8 +1163,9 @@ path-mapped with its rules. For an INT `Seats` of 4 and a PATH `Dir` of
 ```
 
 `base` is required: the rest of the Environment's symbol table, normally its
-own `resolved_symtab`, which carries its `Job.Name`, `Job.EnvNames` and
-`Param.*`; the Session builds none of them. It raises
+own `resolved_symtab`, which carries the job-scope symbols the Environment
+references (among them `Job.Name`, `Job.EnvNames` and `Param.*`), and none it
+does not; the Session builds none of them. It raises
 `ValueError` when `values` does not read, `base` is not a JSON array, or the
 result has more entries than the symbol table cap.
 `is_environment_parameter_symbol(name)` is whether `name` starts
@@ -1367,9 +1368,12 @@ place of the list (the `<ListExpressionString>` form, Template Schemas
 0.19.0, openjd-rs#653). `TemplateAttributeRequirement(any_of=..., all_of=...)`
 takes either form: one `FormatString`, or a sequence of them, which the
 getter returns as a list. A sequence is what PyO3 reads as one for every
-`list[...]` argument: any object other than a `dict` whose type defines
-`__getitem__` (a list, a tuple, a `collections.abc.Sequence`, or a class that
-defines only `__getitem__`), read through its iterator. A `str` raises
+`list[...]` argument, an object CPython's `PySequence_Check` accepts: an
+instance of a class written in Python that defines `__getitem__`, other than
+a `dict` subclass (a `collections.abc.Sequence`, a `Mapping`, read as its
+keys, or a class that defines only `__getitem__`), or a built-in sequence such
+as a list, a tuple, `range` or `bytes`, but not a mapping written in C, such
+as `types.MappingProxyType`. It is read through its iterator. A `str` raises
 `TypeError: any_of and all_of must each be a list of FormatString, or one
 FormatString for the <ListExpressionString> form, got str`. Anything else is
 refused as PyO3 refuses any `list[FormatString]` argument:
@@ -1380,7 +1384,9 @@ refused as PyO3 refuses any `list[FormatString]` argument:
 2. A sequence with an element that is not a `FormatString` with
    `TypeError: 'int' object is not an instance of 'FormatString'`.
 3. An error the caller's sequence raises while it is read, from `__iter__`
-   or `__getitem__` (a `TypeError` included), propagates unchanged.
+   or `__getitem__` (a `TypeError` included), propagates unchanged, except an
+   `IndexError` or `StopIteration` from `__getitem__`, which ends the
+   sequence, as Python's iteration protocol reads it.
 4. An error from its `__len__` is ignored, as PyO3 ignores it for every list
    argument.
 5. An error the caller's metaclass raises while PyO3 reads the refused

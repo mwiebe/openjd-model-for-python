@@ -1209,7 +1209,9 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyAttributeValuesArg {
         }
         // Anything else goes to PyO3's `Vec` extraction, with its messages
         // and errors: an error the caller's object raises from `__iter__` or
-        // `__getitem__` propagates unchanged, one from `__len__` is ignored,
+        // `__getitem__` propagates unchanged (an `IndexError` or
+        // `StopIteration` from `__getitem__` ends the sequence, as Python's
+        // iteration protocol reads it), one from `__len__` is ignored,
         // and one a metaclass raises while PyO3 names a refused type is
         // discarded (`'<failed to extract type name>'`), as for every
         // `list[...]` argument of the bindings.

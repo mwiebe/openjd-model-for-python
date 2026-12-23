@@ -552,6 +552,7 @@ def test_entries_that_cannot_be_bound_are_refused(
         session.cleanup()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX source paths map to POSIX paths")
 def test_values_are_not_checked_against_the_definitions(tmp_path: Path) -> None:
     # A STRING for an INT definition, and values for an Environment that
     # declares no parameters, are entered as given: openjd-sessions does not
@@ -588,13 +589,11 @@ def test_values_are_not_checked_against_the_definitions(tmp_path: Path) -> None:
             _assert_succeeded(session)
         finally:
             session.cleanup()
-    # The mapped values are in the host's path format (`/dst\a` on Windows);
-    # mapping is not what this test is about, so take them from the rule.
-    rule = PathMappingRule(
-        source_path_format=PathFormat.POSIX, source_path="/src", destination_path="/dst"
-    )
-    mapped_a, mapped_b = (rule.apply(path=p)[1] for p in ("/src/a", "/src/b"))
-    assert out.read_text() == f"enter|many|{mapped_a}|/src/a|{mapped_b}|/src/b|many\nother|J\n"
+    # Mapped to the POSIX destination, so the test skips on Windows, as
+    # test_the_values_are_bound_until_the_environment_is_exited does;
+    # test_path_values_are_mapped_to_the_hosts_path_format maps on every
+    # platform.
+    assert out.read_text() == "enter|many|/dst/a|/src/a|/dst/b|/src/b|many\nother|J\n"
 
 
 def test_enter_environment_takes_no_parameters_argument(tmp_path: Path) -> None:

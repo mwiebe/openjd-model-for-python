@@ -569,10 +569,11 @@ pure-Python `openjd.sessions.Session` (v0):
    (see `enter_environment` and `run_task` above).
 5. `ActionState` becomes a Rust enum (not `str, Enum`) — string comparison
    like `state == "running"` breaks, must use `state == ActionState.RUNNING`.
-6. v0's internal submodules have no v1 counterpart: `ScriptRunnerState`
-   (v0's `str` Enum in `openjd.sessions._runner_base`) is the binding's enum,
-   exported from `openjd.sessions._v1`, and `ActionMonitoringFilter` (in
-   v0's `openjd.sessions._action_filter`) is not in v1.
+6. v0's internal submodules `openjd.sessions._runner_base` and
+   `openjd.sessions._action_filter` have no v1 counterpart: `ScriptRunnerState`
+   (v0's `str` Enum in `_runner_base`) is the binding's enum, exported from
+   `openjd.sessions._v1`, and `ActionMonitoringFilter` (in `_action_filter`)
+   is not in v1.
 7. Both v1 classes take v1's own types: a v0 `PathMappingRule` or
    `PosixSessionUser` raises `TypeError`.
 8. The binding alone also takes no `callback` in its constructor and no

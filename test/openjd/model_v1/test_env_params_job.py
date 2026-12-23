@@ -812,8 +812,11 @@ class _FormatStrings(collections.abc.Sequence):  # type: ignore[type-arg]
 class _GetItemOnly:
     """Defines only __getitem__, which PyO3 reads as a sequence."""
 
+    def __init__(self, stop: int = 2) -> None:
+        self._stop = stop
+
     def __getitem__(self, index: int) -> FormatString:
-        if index >= 2:
+        if index >= self._stop:
             raise IndexError(index)
         return FormatString("a")
 
@@ -871,6 +874,9 @@ class TestAttributeValuesExpression:
             pytest.param([], [], id="empty-list"),
             pytest.param((), [], id="empty-tuple"),
             pytest.param(_GetItemOnly(), ["a", "a"], id="getitem-only"),
+            # An IndexError from __getitem__ ends the sequence, as Python's
+            # iteration protocol reads it.
+            pytest.param(_GetItemOnly(stop=0), [], id="getitem-index-error-at-0"),
         ],
     )
     def test_each_form_is_accepted(self, field: str, value: object, expected: object) -> None:
@@ -1227,7 +1233,7 @@ def test_an_environment_templates_item_is_named_by_its_qualified_name() -> None:
         "AttachedEnvironmentTemplate, got _NameRaises"
     )
     # Reading __qualname__ is a getattr on the type, so an error the caller's
-    # metaclass raises there propagates, as any error its object raises does.
+    # metaclass raises there propagates in place of the TypeError.
     with pytest.raises(ValueError) as value_error:
         merge_job_parameter_definitions(
             job_template=_job_template(), environment_templates=[_QualnameRaises()]  # type: ignore[list-item]
