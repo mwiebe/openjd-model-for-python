@@ -584,8 +584,8 @@ r1.operation_count > r2.operation_count
 
 Since openjd-expr 0.18.1 (openjd-rs#368), each regex pattern cached during an
 evaluation, at most 32 of them, counts toward `memory_limit` and
-`peak_memory`. Since openjd-expr 0.19.0 (openjd-rs#644) an entry counts an
-estimate of its compiled size, at least 1 MiB plus the pattern's length, a
+`peak_memory`. An entry counts an estimate of its compiled size
+(openjd-rs#644), at least 1 MiB plus the pattern's length, a
 regex compiled when the cache is full counts the same while its function
 runs, and the cache drops entries when a value needs their memory. So every
 regex function needs room for one entry: under a 500 kB limit

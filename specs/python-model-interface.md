@@ -1363,9 +1363,14 @@ With ENV_PARAMS, `anyOf` and `allOf` may each be one `{{ }}` expression in
 place of the list (the `<ListExpressionString>` form, Template Schemas
 §3.3.2), which the getter returns as one `FormatString` (openjd-model
 0.19.0, openjd-rs#653). `TemplateAttributeRequirement(any_of=..., all_of=...)`
-takes either form and raises `TypeError` for anything else: `any_of and
-all_of must each be a list of FormatString, or one FormatString for the
-<ListExpressionString> form, got list containing int`.
+takes either form: one `FormatString`, or a sequence of them (a list, a tuple
+or another `Sequence`, which the getter returns as a list). Anything else, a
+`str` included, raises `TypeError`: `any_of and all_of must each be a list of
+FormatString, or one FormatString for the <ListExpressionString> form, got
+list containing int`. The message names the first element that is not a
+`FormatString` of a list or a tuple only; any other object is named by its
+type alone (`got generator`), without being read. An error raised while the
+sequence is read, such as `KeyboardInterrupt` or `MemoryError`, propagates.
 
 `name` is `@fmtstring` (§3.3.1, §3.3.2): `"{{Param.FleetAttribute}}"` is a
 valid template-time name, and the §3.3.1.1 / §3.3.2.1 capability-name

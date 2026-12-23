@@ -345,9 +345,9 @@ Deadline Cloud worker agent passes, is bound this way too. The pure-Python
 writes a non-canonical chunk, such as `1,3,5` (`1-5:2` here), differently in
 each. A
 PATH task value given as a path `ExprValue` binds
-`Task.RawParam.<name>` as a string; the same value for a job parameter
-still binds `RawParam.<name>` as a path (a strict xfail in
-`test/openjd/sessions/test_known_gaps.py`). A PATH value must be a
+`Task.RawParam.<name>` as a string. The session builds no `RawParam.<name>`
+for a job parameter: it comes from the symbol table, where `create_job`
+writes a PATH parameter's as a string. A PATH value must be a
 string or a path, and a LIST[PATH] value a list of them or a single path
 (which binds `Param.<name>` as a scalar path, a strict xfail in
 `test_known_gaps.py`). Any other value that converts to an `ExprValue`
@@ -520,7 +520,7 @@ Verify action status, progress, stdout capture.
 ```toml
 # rust-bindings/Cargo.toml additions
 openjd-sessions = "0.14.0"
-tokio = { version = "1", features = ["rt", "process", "io-util", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
 uuid = { version = "1", features = ["v4"] }
 ```
 
@@ -543,11 +543,17 @@ This preserves the existing log output that the worker agent and CLI parse.
 
 ## Compatibility
 
-The v1 `Session` keeps the v0 `Session`'s constructor and method names.
-Internal implementation moves from Python subprocess management to Rust async
-subprocess management.
+The v1 `Session` has the v0 `Session`'s method names, but not all of its
+arguments or defaults. Internal implementation moves from Python subprocess
+management to Rust async subprocess management.
 
 Breaking changes against the pure-Python `openjd.sessions.Session` (v0):
+- The constructor takes `profile` (a `ModelProfile`) where v0 takes
+  `job_name` and `revision_extensions`, and refuses those two with
+  `TypeError`. `enter_environment` takes no `step_name`.
+- `exit_environment`'s `keep_session_running` defaults to `True`, where v0's
+  defaults to `False`, so an exit without it leaves the session `READY`
+  rather than `READY_ENDING`.
 - `enter_environment` and `run_task` require `resolved_symtab`, the action's
   full symbol table, where v0 takes it as optional (`None` by default) and
   builds the symbol table from the session's `job_parameter_values`. The v1

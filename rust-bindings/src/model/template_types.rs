@@ -1197,10 +1197,22 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyAttributeValuesArg {
         if let Ok(fs) = obj.extract::<PyFormatString>() {
             return Ok(Self::Expression(fs));
         }
-        if let Ok(items) = obj.extract::<Vec<PyFormatString>>() {
-            return Ok(Self::List(items));
+        // Only a TypeError (not a sequence, or an element that is not a
+        // FormatString) becomes the message below. Any other error the
+        // caller's object raised while it was read, such as
+        // KeyboardInterrupt or MemoryError, propagates.
+        match obj.extract::<Vec<PyFormatString>>() {
+            Ok(items) => return Ok(Self::List(items)),
+            Err(e) if !e.is_instance_of::<pyo3::exceptions::PyTypeError>(obj.py()) => {
+                return Err(e)
+            }
+            Err(_) => {}
         }
-        let mut type_name = obj.get_type().name()?.to_string();
+        // `qualname()`, as PyO3's own messages use: under abi3-py310 `name()`
+        // reads `__name__` through getattr, which a metaclass can override
+        // with code of its own, and a class body cannot override
+        // `__qualname__`.
+        let mut type_name = obj.get_type().qualname()?.to_string();
         // Name the first element that is not a FormatString, for a list or a
         // tuple only. Their items are read by index up to their length, so
         // the scan ends; any other object (a generator, an iterator, or a
@@ -1217,7 +1229,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyAttributeValuesArg {
             None
         };
         if let Some(item) = first_bad {
-            type_name = format!("{type_name} containing {}", item.get_type().name()?);
+            type_name = format!("{type_name} containing {}", item.get_type().qualname()?);
         }
         Err(pyo3::exceptions::PyTypeError::new_err(format!(
             "any_of and all_of must each be a list of FormatString, or one FormatString for \

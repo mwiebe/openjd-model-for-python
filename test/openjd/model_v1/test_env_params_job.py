@@ -12,6 +12,7 @@ the same submission before any Job Parameter value is known.
 
 from __future__ import annotations
 
+import collections.abc
 import copy
 import json
 import pickle
@@ -835,6 +836,9 @@ class TestAttributeValuesExpression:
                 [FormatString("a"), 1, "x"], "list containing int", id="first-bad-of-list"
             ),
             pytest.param((FormatString("a"), "x"), "tuple containing str", id="tuple"),
+            pytest.param(
+                (FormatString("a"), 1, "x"), "tuple containing int", id="first-bad-of-tuple"
+            ),
             pytest.param({"a": 1}, "dict", id="dict"),
         ],
     )
@@ -867,8 +871,9 @@ class TestAttributeValuesExpression:
         assert read == []
 
     def test_an_endless_iterable_is_refused(self) -> None:
-        # Run in a subprocess: before the fix the call never returned and
-        # ignored SIGINT, so it would hang the test run.
+        # Run in a subprocess with a deadline: a call that iterated the
+        # argument would never return, and ignores SIGINT, which would hang
+        # the test run.
         code = (
             "import itertools\n"
             "from openjd.expr import FormatString\n"
@@ -1091,3 +1096,71 @@ def test_caller_limits_has_no_env_params_opt_in() -> None:
         "CallerLimits.__new__() got an unexpected keyword argument 'accept_unreleased_env_params'"
     )
     assert not hasattr(CallerLimits(), "accept_unreleased_env_params")
+
+
+class _InterruptingList(list):  # type: ignore[type-arg]
+    def __iter__(self) -> Iterator[Any]:
+        yield FormatString("a")
+        raise KeyboardInterrupt
+
+
+class _OutOfMemoryList(list):  # type: ignore[type-arg]
+    def __iter__(self) -> Iterator[Any]:
+        raise MemoryError("iter oom")
+
+
+class _InterruptingSequence(collections.abc.Sequence):  # type: ignore[type-arg]
+    def __len__(self) -> int:
+        return 2
+
+    def __getitem__(self, index: Any) -> Any:
+        if index == 1:
+            raise KeyboardInterrupt
+        return FormatString("a")
+
+
+@pytest.mark.parametrize("field", ["any_of", "all_of"])
+@pytest.mark.parametrize(
+    "value, raised",
+    [
+        pytest.param(_InterruptingList(), KeyboardInterrupt, id="list-subclass-interrupt"),
+        pytest.param(_OutOfMemoryList(), MemoryError, id="list-subclass-memory-error"),
+        pytest.param(_InterruptingSequence(), KeyboardInterrupt, id="sequence-interrupt"),
+    ],
+)
+def test_an_error_reading_the_attribute_values_propagates(
+    field: str, value: object, raised: type[BaseException]
+) -> None:
+    # Only a TypeError from reading the values becomes the any_of/all_of
+    # message; any other error the caller's object raises is passed on.
+    with pytest.raises(raised):
+        TemplateAttributeRequirement(name=FormatString("attr.x"), **{field: value})  # type: ignore[arg-type]
+
+
+class _NameRaisesMeta(type):
+    @property
+    def __name__(cls) -> str:  # type: ignore[override]
+        raise ValueError("name read")
+
+
+class _NameRaises(metaclass=_NameRaisesMeta):
+    pass
+
+
+def test_a_type_name_that_raises_does_not_replace_the_type_error() -> None:
+    # The messages name the type by its qualified name, which a metaclass
+    # cannot override, so the TypeError is what the caller sees.
+    with pytest.raises(TypeError) as excinfo:
+        TemplateAttributeRequirement(name=FormatString("attr.x"), any_of=_NameRaises())  # type: ignore[arg-type]
+    assert str(excinfo.value).endswith("form, got _NameRaises")
+    with pytest.raises(TypeError) as excinfo:
+        TemplateAttributeRequirement(name=FormatString("attr.x"), any_of=[_NameRaises()])  # type: ignore[list-item]
+    assert str(excinfo.value).endswith("form, got list containing _NameRaises")
+    with pytest.raises(TypeError) as excinfo:
+        merge_job_parameter_definitions(
+            job_template=_job_template(), environment_templates=[_NameRaises()]  # type: ignore[list-item]
+        )
+    assert str(excinfo.value) == (
+        "each environment_templates item must be an EnvironmentTemplate or an "
+        "AttachedEnvironmentTemplate, got _NameRaises"
+    )

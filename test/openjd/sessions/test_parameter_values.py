@@ -14,8 +14,9 @@ openjd-sessions 0.12.1.
 - openjd-rs#638: a PATH task value given as a path ``ExprValue`` binds
   ``Task.RawParam`` as a string, so string methods such as ``upper()`` work
   on it. Before, ``Task.RawParam`` held the path and ``upper()`` failed with
-  ``upper() is not available for path``. The same value for a job parameter
-  still binds ``RawParam`` as a path; that is in ``test_known_gaps.py``.
+  ``upper() is not available for path``. The session builds no ``RawParam``
+  for a job parameter; ``test_resolved_symtab.py`` covers the one the symbol
+  table carries.
 
 A PATH value that isn't a string or a path is in ``test_failed_actions.py``.
 """

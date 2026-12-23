@@ -311,19 +311,24 @@ class TestPyClassModules:
 
     @pytest.mark.parametrize(
         ("class_name", "expected_module"),
-        sorted(EXPECTED_MODULES.items()),
+        sorted(
+            (name, module)
+            for name, module in EXPECTED_MODULES.items()
+            # openjd-sessions-for-python's `openjd.sessions._v1` wraps some of
+            # these classes (`Session`) in its own; its tests check its exports.
+            if not module.startswith("openjd.sessions.")
+        ),
         ids=lambda v: v,
     )
     def test_class_is_importable_from_its_module(
         self, class_name: str, expected_module: str
     ) -> None:
-        # GIVEN a pyclass that reports `expected_module`
-        if expected_module.startswith("openjd.sessions."):
-            pytest.importorskip("openjd.sessions._v1")
+        # GIVEN a pyclass of this repository's wrapper modules that reports
+        # `expected_module`
         module = importlib.import_module(expected_module)
         # THEN that module exports it under its name, so the wrapper's
-        # re-export and the module the class reports agree (pickle and the
-        # interface spec both look the class up there).
+        # re-export and the module the class reports agree (the interface
+        # spec names that module, and pickle looks the class up there).
         assert getattr(module, class_name, None) is getattr(_openjd_rs, class_name), (
             f"{expected_module} does not export {class_name}; add it to the wrapper's "
             "imports and __all__."

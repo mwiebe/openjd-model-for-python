@@ -976,7 +976,8 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyAttachedEnvironmentTemplateArg {
         Err(pyo3::exceptions::PyTypeError::new_err(format!(
             "each environment_templates item must be an EnvironmentTemplate or an \
              AttachedEnvironmentTemplate, got {}",
-            obj.get_type().name()?
+            // `qualname()`, as PyO3's messages use: see PyAttributeValuesArg.
+            obj.get_type().qualname()?
         )))
     }
 }
