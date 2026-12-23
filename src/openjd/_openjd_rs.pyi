@@ -2813,9 +2813,11 @@ class Session:
         `resolved_symtab` is required: the task's full symbol table,
         `Step.resolved_symtab` for a Step from `create_job`. The session adds
         the path-mapped `Param.*` of PATH and LIST[PATH] job parameters,
-        `Task.*` and `Session.*`, and builds no other job-scope symbol. Its
-        `Env.Param.*` and `Env.RawParam.*` entries are dropped: an
-        Environment's parameter values are never in a task's scope.
+        `Task.*` and `Session.*`, and builds no other job-scope symbol. An
+        Environment's parameter values are never in a task's scope, so
+        `SessionError` is raised before the action starts, and the session
+        stays `READY`, when the symbol table has an `Env.Param.*` or
+        `Env.RawParam.*` entry. The message names the first such entry.
         """
 
     def run_subprocess(

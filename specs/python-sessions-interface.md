@@ -214,7 +214,8 @@ the state, `action_status` (still the previous action's) and
 `exit_environment` unless it is `READY` or `READY_ENDING`,
 `cancel_action` unless an action is running, an unknown, out-of-order or
 duplicate environment identifier, a second environment with wrap hooks,
-and a blank `command` or zero `timeout`. A call made while another
+a `run_task` symbol table with an `Env.Param.*` or `Env.RawParam.*`
+entry, and a blank `command` or zero `timeout`. A call made while another
 action runs gets the crate's `InvalidState` message, such as `Session
 must be in READY state, current: RUNNING`; before, it was
 `RuntimeError("An action is already running")`, and `SessionError` is a
@@ -300,10 +301,16 @@ sent, `Env.Param.<name>` as sent when it is sent, and otherwise
 with the session's rules. It binds the values it takes at enter for the
 Environment's variables, actions, embedded files and its own wrap hooks, and
 nothing else, and keeps them until the Environment is exited, so `onExit` sees
-them too and ignores those entries of the exit symbol table. `run_task` drops
-the `Env.Param.*` and `Env.RawParam.*` entries of its own `resolved_symtab`, so
-a caller that passes it an Environment's symbol table puts none of its values
-in the Task's scope. The session knows
+them too and ignores those entries of the exit symbol table. No Environment
+parameter value is in a Task's scope, so `run_task` raises `SessionError`
+before the action starts, and the session stays `READY`, when its
+`resolved_symtab` has an `Env.Param.*` or `Env.RawParam.*` entry, such as an
+Environment's symbol table passed in place of `step.resolved_symtab`. The
+message names the first such entry, whole when it has at most 100 characters
+and otherwise as its first and last 50 characters with `...` between: `The
+symbol table for a Task contains the Environment parameter symbol
+'Env.RawParam.Seats'; a Task's symbol table must not contain Env.Param.* or
+Env.RawParam.* entries.` The session knows
 no Environment parameter's type, so a caller that builds the symbol table
 itself must send a PATH or LIST[PATH] value under `Env.RawParam` only, since
 under both names it is bound unmapped, and any other value under both, since a

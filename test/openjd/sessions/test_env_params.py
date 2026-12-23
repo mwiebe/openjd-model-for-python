@@ -17,7 +17,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 
@@ -124,6 +124,14 @@ def _session(tmp_path: Path) -> Session:
 
 def _table(entries: list[dict[str, Any]]) -> SerializedSymbolTable:
     return SerializedSymbolTable.from_json_str(json.dumps(entries))
+
+
+def _raw(name: str, type_: str, value: Any) -> dict[str, Any]:
+    return {"name": f"Env.RawParam.{name}", "type": type_, "value": value}
+
+
+def _param(name: str, type_: str, value: Any) -> dict[str, Any]:
+    return {"name": f"Env.Param.{name}", "type": type_, "value": value}
 
 
 def _entered_table(job: Any, environment: int = 0) -> SerializedSymbolTable:
@@ -281,35 +289,66 @@ def test_the_values_are_not_visible_to_a_task(tmp_path: Path) -> None:
         session.cleanup()
 
 
-def test_a_task_given_an_environments_symbol_table_binds_none_of_its_values(
-    tmp_path: Path,
+_IN_TASK = "The symbol table for a Task contains the Environment parameter symbol '{}'; " + (
+    "a Task's symbol table must not contain Env.Param.* or Env.RawParam.* entries."
+)
+
+
+@pytest.mark.parametrize(
+    "entries, symbol",
+    [
+        pytest.param(None, "Env.Param.Seats", id="an-environments-entered-symbol-table"),
+        pytest.param(
+            [{"name": "Job.Name", "type": "string", "value": "J"}, _param("Seats", "int", "1")],
+            "Env.Param.Seats",
+            id="env-param-after-another-entry",
+        ),
+        pytest.param(
+            [_raw("Seats", "int", "1"), _param("Seats", "int", "1")],
+            "Env.RawParam.Seats",
+            id="the-first-is-named",
+        ),
+        pytest.param(
+            [_raw("N" * 120, "int", "1")],
+            ("Env.RawParam." + "N" * 120)[:50] + "..." + "N" * 50,
+            id="a-long-symbol-is-shortened",
+        ),
+    ],
+)
+def test_a_task_given_environment_parameter_entries_is_refused(
+    tmp_path: Path, entries: Optional[list[dict[str, Any]]], symbol: str
 ) -> None:
-    """``run_task`` drops the ``Env.Param.*`` and ``Env.RawParam.*`` entries of
-    the symbol table it is given, so a caller that reuses an Environment's
-    entered symbol table for a Task puts none of its values in the Task's
-    scope."""
+    """``run_task`` refuses a symbol table with an ``Env.Param.*`` or
+    ``Env.RawParam.*`` entry before the action starts, naming the first one,
+    so a caller that reuses an Environment's entered symbol table for a Task
+    learns of it instead of running the Task without the values."""
     out = tmp_path / "out.txt"
     job = _job(out)
-    table = _entered_table(job)
+    table = _entered_table(job) if entries is None else _table(entries)
     script = deserialize_step(
         {
             "name": "T",
             "resolvedSymTab": [],
-            "script": {"actions": {"onRun": _writer(out, "task", "{{Env.RawParam.Seats}}")}},
+            "script": {"actions": {"onRun": _writer(out, "task")}},
         }
     ).script
     session = _session(tmp_path)
     try:
-        session.run_task(step_script=script, task_parameter_values={}, resolved_symtab=table)
-        _settle(session)
-        status = session.action_status
-        assert status is not None
-        assert status.state == ActionState.FAILED
-        assert status.fail_message == (
-            "Failed to resolve argument: Undefined variable: 'Env.RawParam.Seats'.\n"
-            "  Env.RawParam.Seats\n"
-            "  ~~~~~~~~~~~~~^~~~~"
+        with pytest.raises(SessionError) as excinfo:
+            session.run_task(step_script=script, task_parameter_values={}, resolved_symtab=table)
+        assert str(excinfo.value) == _IN_TASK.format(symbol)
+        assert session.state == SessionState.READY
+        assert session.action_status is None
+        assert not out.exists()
+        # The same Task runs with a symbol table that has no such entry.
+        session.run_task(
+            step_script=script,
+            task_parameter_values={},
+            resolved_symtab=job.steps[0].resolved_symtab,
         )
+        _settle(session)
+        _assert_succeeded(session)
+        assert out.read_text() == "task\n"
     finally:
         session.cleanup()
 
@@ -366,14 +405,6 @@ _LONG_PATH = "/src/" + "a" * 32_769
 # A long symbol is quoted shortened, as openjd-sessions quotes it.
 _LONG_NAME = "N" * 120
 _SHORT_RAW = ("Env.RawParam." + _LONG_NAME)[:50] + "..." + _LONG_NAME[-50:]
-
-
-def _raw(name: str, type_: str, value: Any) -> dict[str, Any]:
-    return {"name": f"Env.RawParam.{name}", "type": type_, "value": value}
-
-
-def _param(name: str, type_: str, value: Any) -> dict[str, Any]:
-    return {"name": f"Env.Param.{name}", "type": type_, "value": value}
 
 
 @pytest.mark.parametrize(
