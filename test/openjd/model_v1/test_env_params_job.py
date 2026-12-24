@@ -859,6 +859,73 @@ class TestJobSideTypes:
         names = {entry["name"] for entry in json.loads(symtab.to_json_str())}
         assert names == {"Job.Name", "Job.EnvNames"}
 
+    def test_each_resolved_symtab_holds_the_symbols_it_references(self) -> None:
+        # The four cases of Step.resolved_symtab: non-PATH Param.* and any
+        # RawParam.*; the RawParam.* (not the Param.*) of a referenced PATH
+        # parameter; Job.Name and Job.EnvNames; Step.Name and let values.
+        # A Step's holds what its Step Environments reference too; an
+        # Environment's holds what it references, case 4 only for a Step
+        # Environment. Unreferenced symbols (Param.U) are in none.
+        template = {
+            "specificationVersion": "jobtemplate-2023-09",
+            "extensions": _EXTS,
+            "name": "J",
+            "parameterDefinitions": [
+                {"name": name, "type": "STRING", "default": name.lower()}
+                for name in ["P", "Q", "R", "S", "U"]
+            ]
+            + [{"name": "D", "type": "PATH", "default": "d"}],
+            "jobEnvironments": [
+                {
+                    "name": "E",
+                    "variables": {"V": "{{Param.S}} {{RawParam.R}} {{Param.D}} {{Job.Name}}"},
+                }
+            ],
+            "steps": [
+                {
+                    "name": "St",
+                    "let": ["y = Param.P", "n = Job.EnvNames"],
+                    "stepEnvironments": [
+                        {"name": "SE", "variables": {"V": "{{Param.Q}} {{Step.Name}}"}}
+                    ],
+                    "script": {
+                        "actions": {
+                            "onRun": {
+                                "command": "echo",
+                                "args": ["{{y}} {{Param.D}} {{RawParam.R}} {{n[0]}} {{Job.Name}}"],
+                            }
+                        }
+                    },
+                }
+            ],
+        }
+        job = create_job(job_template=_job_template(template), job_parameter_values={"D": "/abs/d"})
+
+        def names(symtab: SerializedSymbolTable) -> list[str]:
+            return [entry["name"] for entry in json.loads(symtab.to_json_str())]
+
+        [step] = job.steps
+        assert names(step.resolved_symtab) == [
+            "Job.EnvNames",
+            "Job.Name",
+            "Param.P",
+            "Param.Q",
+            "RawParam.D",
+            "RawParam.R",
+            "Step.Name",
+            "n",
+            "y",
+        ]
+        assert job.job_environments is not None
+        assert names(job.job_environments[0].resolved_symtab) == [
+            "Job.Name",
+            "Param.S",
+            "RawParam.D",
+            "RawParam.R",
+        ]
+        assert step.step_environments is not None
+        assert names(step.step_environments[0].resolved_symtab) == ["Param.Q", "Step.Name"]
+
 
 class _FormatStrings(collections.abc.Sequence):  # type: ignore[type-arg]
     """A Sequence of ``n`` FormatStrings that is not a list or a tuple."""
@@ -1395,6 +1462,22 @@ class TestJobSideTypeDetails:
         assert str(excinfo.value) == (
             "cannot pickle 'openjd.model._v1.template.AttachedEnvironmentTemplate' object"
         )
+
+    def test_a_warning_path_names_its_document_when_a_template_is_attached(self) -> None:
+        template = copy.deepcopy(_JOB_TEMPLATE)
+        template["steps"][1]["dependencies"][0]["environment"] = "Missing"
+        [bare] = check_environment_templates(
+            job_template=_job_template(template), environment_templates=[]
+        )
+        assert bare.path == "steps[1] -> dependencies[0] -> environment"
+        [attached] = check_environment_templates(
+            job_template=_job_template(template),
+            environment_templates=[
+                AttachedEnvironmentTemplate(template=_env_template(), label="other.yaml")
+            ],
+        )
+        assert attached.path == "JobTemplate -> steps[1] -> dependencies[0] -> environment"
+        assert str(attached).startswith(f"{attached.path}: names Environment 'Missing'")
 
     def test_a_submission_warning_is_not_hashable(self) -> None:
         [warning] = check_environment_templates(

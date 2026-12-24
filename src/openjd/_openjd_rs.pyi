@@ -676,13 +676,14 @@ class Environment:
     @property
     def resolved_symtab(self) -> SerializedSymbolTable:
         r"""
-        The Environment's own resolved symbol table from job creation: the
-        entries of the Job's symbol table that the Environment references
-        (``Param.*``, ``Job.Name``, with ``ENV_PARAMS`` ``Job.EnvNames``, and the
-        ``RawParam.*`` value of a referenced PATH ``Param.*``), empty when it
-        references none. A Step Environment's holds the symbols of its Step's
-        scope that it references (the Step's ``let`` values, ``Step.Name``,
-        ...). Pass it, or the symbol table
+        The Environment's own resolved symbol table from job creation, as
+        openjd-model's ``Environment::resolved_symtab`` writes it: of the
+        symbols the four cases of ``Step.resolved_symtab`` list, those that
+        the Environment's variables, actions, embedded files and ``let``
+        bindings reference, and no others, so it is empty when it references
+        none. Case 4 (``Step.Name`` and the Step's ``let`` values) applies
+        only to a Step Environment, whose symbols come from its Step's scope.
+        Pass it, or the symbol table
         ``EnvironmentParameterValues.environment_symbol_table`` writes on it,
         as ``Session.enter_environment``'s required ``resolved_symtab``.
         """
@@ -825,10 +826,10 @@ class EnvironmentParameterValues:
         path-mapped with its rules.
 
         ``base`` is required: the rest of the Environment's symbol table,
-        normally its own ``resolved_symtab``, which carries the job-scope
-        symbols the Environment references (among them ``Job.Name``,
-        ``Job.EnvNames`` and ``Param.*``), and none it does not. The Session
-        builds none of them itself.
+        normally its own ``resolved_symtab``, which holds the symbols that
+        ``Environment.resolved_symtab`` lists (the ones the Environment
+        references, with the ``RawParam.*`` in place of the ``Param.*`` of a
+        PATH parameter). The Session builds none of them itself.
 
         Raises ``ValueError`` when ``values`` does not read, ``base`` is not a
         JSON array, or the result has more than the symbol table entry cap.
@@ -3064,13 +3065,15 @@ class Step:
         r"""
         ENV_PARAMS: this Step's ``environment_parameters`` entry for the
         Environment ``environment`` declared by ``document``, or ``None`` when
-        the Step has none. For a Step from ``create_job`` that is when its
-        Sessions do not enter that Environment or it declares no parameters. Both are required, because an Environment name is unique
-        only within its document. ``document`` must equal the one job creation
-        recorded, ``index`` and ``label`` included, as for
-        ``enters_job_environment``. It reads the Step's own
-        ``environment_parameters``, so for a Step from ``create_job`` a
-        document or name the Job doesn't have also gives ``None``.
+        the Step has none. ``document`` and ``environment`` are both
+        required, because an Environment name is unique only within its
+        document, and ``document`` must equal the one job creation recorded,
+        ``index`` and ``label`` included, as for ``enters_job_environment``.
+        It reads the Step's own ``environment_parameters``, not its
+        statuses. For a Step from ``create_job`` it gives ``None`` when the
+        Step's Sessions do not enter that Environment, when the Environment
+        declares no parameters, and for a document or name the Job doesn't
+        have.
         """
 
     def enters_same_job_environments(self, other: Step) -> builtins.bool:
@@ -4902,21 +4905,29 @@ def check_environment_templates(
     Parameter value is known (Template Schemas §3.2, last paragraph).
 
     Items of ``environment_templates`` are an ``EnvironmentTemplate`` or an
-    ``AttachedEnvironmentTemplate``. Only the caller limits of
-    ``validation_context`` apply (it defaults to the Job Template's own): the
-    Job Template is checked under its own profile and each attachment under
-    its own, as in openjd-model. So a context ``create_job`` refuses, for
+    ``AttachedEnvironmentTemplate``. Of ``validation_context`` (it defaults
+    to the Job Template's own), only the caller limits are read: the Job
+    Template is checked under its own profile and each attachment under its
+    own, as in openjd-model. So a context ``create_job`` refuses, for
     example one without an extension the Job Template declares, is not an
     error here.
+
+    The check is best effort, as openjd-model's is. It makes
+    ``create_job``'s checks that need no Job Parameter value, with
+    ``create_job``'s messages and paths, and may make fewer: it may report
+    fewer errors or miss a check ``create_job`` makes, among them caller
+    limits that ``create_job`` applies to the whole Job, such as the task
+    count and the script, Environment and resolved data sizes.
 
     Returns the ``SubmissionWarning``s: an attached
     Environment that no ``environment:`` entry can reach because a
     ``jobEnvironments`` or ``stepEnvironments`` entry has its name, and an
     enabled ``required: false`` entry that names no Environment. Raises
-    ``ModelValidationError`` for a submission ``create_job`` rejects for
-    every Job Parameter value, and ``DecodeValidationError`` for a label that
-    cannot name its document. A submission that passes can still be rejected
-    by ``create_job``.
+    ``ModelValidationError`` only for a submission ``create_job`` rejects
+    for every Job Parameter value (given the Job Template's own context),
+    and ``DecodeValidationError`` for a label that cannot name its
+    document. A submission that passes can still be rejected by
+    ``create_job``.
     """
 
 def create_environment(
@@ -4981,6 +4992,10 @@ def create_job(
     ``label`` names the document in messages in place of
     ``EnvironmentTemplate[i]``; a label that cannot name its document
     unambiguously raises ``DecodeValidationError``.
+
+    ``validation_context`` defaults to the Job Template's own and must
+    enable every extension the Job Template declares. Each attachment is
+    checked under its own profile with the context's caller limits.
     """
 
 def decode_environment_template(

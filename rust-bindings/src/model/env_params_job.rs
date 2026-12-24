@@ -288,10 +288,10 @@ impl PyEnvironmentParameterValues {
     /// path-mapped with its rules.
     ///
     /// ``base`` is required: the rest of the Environment's symbol table,
-    /// normally its own ``resolved_symtab``, which carries the job-scope
-    /// symbols the Environment references (among them ``Job.Name``,
-    /// ``Job.EnvNames`` and ``Param.*``), and none it does not. The Session
-    /// builds none of them itself.
+    /// normally its own ``resolved_symtab``, which holds the symbols that
+    /// ``Environment.resolved_symtab`` lists (the ones the Environment
+    /// references, with the ``RawParam.*`` in place of the ``Param.*`` of a
+    /// PATH parameter). The Session builds none of them itself.
     ///
     /// Raises ``ValueError`` when ``values`` does not read, ``base`` is not a
     /// JSON array, or the result has more than the symbol table entry cap.
@@ -1092,9 +1092,10 @@ impl PySubmissionWarning {
 
 /// The caller's ``validation_context``, or the Job Template's own when it
 /// gives none: the one default every function that takes a
-/// ``validation_context`` applies. ``create_job`` applies all of it;
-/// ``check_environment_templates`` and ``known_environment_statuses`` only
-/// its caller limits.
+/// ``validation_context`` applies. ``create_job`` checks the Job Template
+/// under all of it and each attachment under the attachment's own profile
+/// with its caller limits; ``check_environment_templates`` and
+/// ``known_environment_statuses`` read only its caller limits.
 pub(crate) fn context_or_default(
     job_template: &PyJobTemplate,
     validation_context: Option<&PyValidationContext>,
@@ -1110,21 +1111,29 @@ pub(crate) fn context_or_default(
 /// Parameter value is known (Template Schemas §3.2, last paragraph).
 ///
 /// Items of ``environment_templates`` are an ``EnvironmentTemplate`` or an
-/// ``AttachedEnvironmentTemplate``. Only the caller limits of
-/// ``validation_context`` apply (it defaults to the Job Template's own): the
-/// Job Template is checked under its own profile and each attachment under
-/// its own, as in openjd-model. So a context ``create_job`` refuses, for
+/// ``AttachedEnvironmentTemplate``. Of ``validation_context`` (it defaults
+/// to the Job Template's own), only the caller limits are read: the Job
+/// Template is checked under its own profile and each attachment under its
+/// own, as in openjd-model. So a context ``create_job`` refuses, for
 /// example one without an extension the Job Template declares, is not an
 /// error here.
+///
+/// The check is best effort, as openjd-model's is. It makes
+/// ``create_job``'s checks that need no Job Parameter value, with
+/// ``create_job``'s messages and paths, and may make fewer: it may report
+/// fewer errors or miss a check ``create_job`` makes, among them caller
+/// limits that ``create_job`` applies to the whole Job, such as the task
+/// count and the script, Environment and resolved data sizes.
 ///
 /// Returns the ``SubmissionWarning``s: an attached
 /// Environment that no ``environment:`` entry can reach because a
 /// ``jobEnvironments`` or ``stepEnvironments`` entry has its name, and an
 /// enabled ``required: false`` entry that names no Environment. Raises
-/// ``ModelValidationError`` for a submission ``create_job`` rejects for
-/// every Job Parameter value, and ``DecodeValidationError`` for a label that
-/// cannot name its document. A submission that passes can still be rejected
-/// by ``create_job``.
+/// ``ModelValidationError`` only for a submission ``create_job`` rejects
+/// for every Job Parameter value (given the Job Template's own context),
+/// and ``DecodeValidationError`` for a label that cannot name its
+/// document. A submission that passes can still be rejected by
+/// ``create_job``.
 #[cfg_attr(
     feature = "stub-gen",
     gen_stub_pyfunction(module = "openjd._openjd_rs")

@@ -540,15 +540,19 @@ names no Environment (§3.2.1 item 2), for example `steps[1] ->
 dependencies[0] -> environment: names Environment 'Conda', which is not a
 jobEnvironments entry of the Job Template, and no Environment Template is
 attached. The entry has 'required: false', so it has no effect (Template
-Schemas §3.2.1 item 2).` Only the caller limits of `validation_context`
-apply: the Job Template is checked under its own profile and each
+Schemas §3.2.1 item 2).` Of `validation_context`, only the caller limits
+are read: the Job Template is checked under its own profile and each
 attachment under its own, as in openjd-model, so a context `create_job`
 refuses (one without an extension the Job Template declares) is not an
-error here. It raises `ModelValidationError` for a submission
+error here. It raises `ModelValidationError` only for a submission
 `create_job`, given the Job Template's own context, rejects for every Job
-Parameter value, and
-`DecodeValidationError` for a label. A submission that passes can still be
-rejected by `create_job`, for a value or an `enableIf` known only then. v0
+Parameter value, and `DecodeValidationError` for a label. The check is best
+effort, as openjd-model's is: it may report fewer errors than `create_job`
+or miss a check `create_job` makes, among them caller limits `create_job`
+applies to the whole Job (`max_task_count`, `max_step_script_size`,
+`max_environment_size`, `max_resolved_data_len`). A submission that passes
+can still be rejected by `create_job`, for a value or an `enableIf` known
+only then, or for such a check. v0
 has no counterpart.
 
 #### `known_environment_statuses`
@@ -894,11 +898,13 @@ env.variables               # Optional[dict[str, str]]
 env.resolved_symtab         # SerializedSymbolTable
 ```
 
-`resolved_symtab` is the Environment's own symbol table from job creation:
-the entries of its scope that the Environment references (`Param.*`,
-`Job.Name`, with ENV_PARAMS `Job.EnvNames`, and the `RawParam.*` value of a
-referenced PATH `Param.*`; for a Step Environment, also its Step's `let`
-values and `Step.Name`), empty when it references none. Pass it as
+`resolved_symtab` is the Environment's own symbol table from job creation,
+as openjd-model's `Environment::resolved_symtab` writes it: of the symbols the
+four cases of `step.resolved_symtab` list (see `Step`), those that the
+Environment's variables, actions, embedded files and `let` bindings
+reference, and no others, so it is empty when it references none. Case 4
+(`Step.Name` and the Step's `let` values) applies only to a Step
+Environment, whose symbols come from its Step's scope. Pass it as
 `Session.enter_environment`'s required `resolved_symtab`. With ENV_PARAMS, an
 Environment the Step supplies values to is entered with
 `EnvironmentParameterValues.environment_symbol_table(base=env.resolved_symtab)`
@@ -1195,9 +1201,9 @@ path-mapped with its rules. For an INT `Seats` of 4 and a PATH `Dir` of
 ```
 
 `base` is required: the rest of the Environment's symbol table, normally its
-own `resolved_symtab`, which carries the job-scope symbols the Environment
-references (among them `Job.Name`, `Job.EnvNames` and `Param.*`), and none it
-does not; the Session builds none of them. It raises
+own `resolved_symtab`, which holds the symbols `Environment.resolved_symtab`
+lists (the ones the Environment references, with the `RawParam.*` in place of
+the `Param.*` of a PATH parameter); the Session builds none of them. It raises
 `ValueError` when `values` does not read, `base` is not a JSON array, or the
 result has more entries than the symbol table cap.
 `is_environment_parameter_symbol(name)` is whether `name` starts
@@ -2058,7 +2064,10 @@ A context that strips an extension the template declares raises
 missing EXPR.` An application that does not support an extension rejects the
 template at decode, via `supported_extensions`, rather than at job creation.
 Deriving the context from `template.profile` — or omitting it — satisfies the
-contract by construction.
+contract by construction. The context covers the Job Template only: each
+attached Environment Template is checked under its own profile with the
+context's caller limits, as in openjd-model, so the context need not enable
+an extension only an attachment declares.
 
 Because the context contract makes every evaluation error at job creation a
 real defect, `create_job` reports them all. A value-dependent failure —

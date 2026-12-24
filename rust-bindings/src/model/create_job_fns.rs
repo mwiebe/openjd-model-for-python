@@ -71,6 +71,10 @@ fn extract_input_values(py_dict: &Bound<'_, PyDict>) -> PyResult<JobParameterInp
 /// ``label`` names the document in messages in place of
 /// ``EnvironmentTemplate[i]``; a label that cannot name its document
 /// unambiguously raises ``DecodeValidationError``.
+///
+/// ``validation_context`` defaults to the Job Template's own and must
+/// enable every extension the Job Template declares. Each attachment is
+/// checked under its own profile with the context's caller limits.
 #[cfg_attr(
     feature = "stub-gen",
     gen_stub_pyfunction(module = "openjd._openjd_rs")

@@ -309,13 +309,15 @@ impl PyStep {
 
     /// ENV_PARAMS: this Step's ``environment_parameters`` entry for the
     /// Environment ``environment`` declared by ``document``, or ``None`` when
-    /// the Step has none. For a Step from ``create_job`` that is when its
-    /// Sessions do not enter that Environment or it declares no parameters. Both are required, because an Environment name is unique
-    /// only within its document. ``document`` must equal the one job creation
-    /// recorded, ``index`` and ``label`` included, as for
-    /// ``enters_job_environment``. It reads the Step's own
-    /// ``environment_parameters``, so for a Step from ``create_job`` a
-    /// document or name the Job doesn't have also gives ``None``.
+    /// the Step has none. ``document`` and ``environment`` are both
+    /// required, because an Environment name is unique only within its
+    /// document, and ``document`` must equal the one job creation recorded,
+    /// ``index`` and ``label`` included, as for ``enters_job_environment``.
+    /// It reads the Step's own ``environment_parameters``, not its
+    /// statuses. For a Step from ``create_job`` it gives ``None`` when the
+    /// Step's Sessions do not enter that Environment, when the Environment
+    /// declares no parameters, and for a document or name the Job doesn't
+    /// have.
     #[pyo3(signature = (*, document, environment))]
     fn environment_parameters_for(
         &self,
@@ -588,13 +590,14 @@ impl PyEnvironment {
         })
     }
 
-    /// The Environment's own resolved symbol table from job creation: the
-    /// entries of the Job's symbol table that the Environment references
-    /// (``Param.*``, ``Job.Name``, with ``ENV_PARAMS`` ``Job.EnvNames``, and the
-    /// ``RawParam.*`` value of a referenced PATH ``Param.*``), empty when it
-    /// references none. A Step Environment's holds the symbols of its Step's
-    /// scope that it references (the Step's ``let`` values, ``Step.Name``,
-    /// ...). Pass it, or the symbol table
+    /// The Environment's own resolved symbol table from job creation, as
+    /// openjd-model's ``Environment::resolved_symtab`` writes it: of the
+    /// symbols the four cases of ``Step.resolved_symtab`` list, those that
+    /// the Environment's variables, actions, embedded files and ``let``
+    /// bindings reference, and no others, so it is empty when it references
+    /// none. Case 4 (``Step.Name`` and the Step's ``let`` values) applies
+    /// only to a Step Environment, whose symbols come from its Step's scope.
+    /// Pass it, or the symbol table
     /// ``EnvironmentParameterValues.environment_symbol_table`` writes on it,
     /// as ``Session.enter_environment``'s required ``resolved_symtab``.
     #[getter]
