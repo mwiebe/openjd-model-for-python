@@ -27,6 +27,7 @@ import openjd.model._v1
 
 from openjd.model._v1 import (
     CallerLimits,
+    ModelProfile,
     check_environment_templates,
     create_job,
     decode_environment_template,
@@ -47,7 +48,7 @@ from openjd.model._v1.job import (
     is_environment_parameter_symbol,
 )
 from openjd.model._v1.template import AttachedEnvironmentTemplate, TemplateAttributeRequirement
-from openjd.model._v1.types import ValidationContext
+from openjd.model._v1.types import ModelExtension, ValidationContext
 from openjd.expr import FormatString, SerializedSymbolTable
 
 _EXTS = ["EXPR", "ENV_PARAMS"]
@@ -404,6 +405,71 @@ class TestStatuses:
         [row] = step.environment_statuses.environments
         assert row.status == EnvironmentStatus.UNRECOGNIZED
         assert step.enters_job_environment(document=_JT, environment="X") is False
+
+    def test_a_decoded_steps_rows_are_read_as_written(self) -> None:
+        # entered_job_environments and enters_job_environment read a Step's
+        # rows, not the Job: a Step from deserialize_step lists its ENTERED
+        # rows of a scope other than STEP in row order, with repeats and
+        # names the Job doesn't have.
+        template = {
+            "specificationVersion": "jobtemplate-2023-09",
+            "extensions": _EXTS,
+            "name": "J",
+            "jobEnvironments": [
+                {"name": "A", "variables": {"X": "1"}},
+                {"name": "B", "variables": {"X": "2"}},
+            ],
+            "steps": [{"name": "S", "script": _ON_RUN}],
+        }
+        job = create_job(job_template=_job_template(template), job_parameter_values={})
+
+        def row(name: str, scope: str = "JOB") -> dict[str, Any]:
+            return {
+                "document": {"kind": "JobTemplate"},
+                "environment": name,
+                "scope": scope,
+                "status": "ENTERED",
+            }
+
+        step = deserialize_step(
+            {
+                "name": "S",
+                "resolvedSymTab": [],
+                "script": _ON_RUN,
+                "environmentStatuses": {
+                    "environments": [row("B"), row("A"), row("B"), row("Nope"), row("SE", "STEP")]
+                },
+            }
+        )
+        assert job.entered_job_environments(step) == [
+            EnvironmentRef(document=_JT, environment=name) for name in ["B", "A", "B", "Nope"]
+        ]
+        assert step.enters_job_environment(document=_JT, environment="Nope") is True
+        assert step.enters_job_environment(document=_JT, environment="SE") is False
+
+    def test_environment_parameters_for_reads_the_steps_values(self) -> None:
+        # It reads environment_parameters, not the statuses: a decoded Step
+        # with values for E and no row for it gives its values.
+        step = deserialize_step(
+            {
+                "name": "S",
+                "resolvedSymTab": [],
+                "script": _ON_RUN,
+                "environmentParameters": [
+                    {
+                        "document": {"kind": "JobTemplate"},
+                        "environment": "E",
+                        "values": [{"name": "M", "type": "string", "value": "fast"}],
+                    }
+                ],
+                "environmentStatuses": {"environments": []},
+            }
+        )
+        assert step.enters_job_environment(document=_JT, environment="E") is False
+        values = step.environment_parameters_for(document=_JT, environment="E")
+        assert values is not None
+        assert (values.document, values.environment) == (_JT, "E")
+        assert step.environment_parameters_for(document=_JT, environment="F") is None
 
 
 class TestParameters:
@@ -821,6 +887,42 @@ class _GetItemOnly:
         return FormatString("a")
 
 
+class _GetItemStops:
+    """Defines only __getitem__, which raises StopIteration at index 1."""
+
+    def __getitem__(self, index: int) -> FormatString:
+        if index == 1:
+            raise StopIteration
+        return FormatString("a")
+
+
+class _StoppingIterator:
+    """An iterator written as a class, whose __next__ raises StopIteration."""
+
+    def __init__(self) -> None:
+        self._given = 0
+
+    def __iter__(self) -> "_StoppingIterator":
+        return self
+
+    def __next__(self) -> FormatString:
+        if self._given:
+            raise StopIteration
+        self._given += 1
+        return FormatString("a")
+
+
+class _IteratorList(list):  # type: ignore[type-arg]
+    def __iter__(self) -> Any:
+        return _StoppingIterator()
+
+
+class _GeneratorStopsList(list):  # type: ignore[type-arg]
+    def __iter__(self) -> Iterator[Any]:
+        yield FormatString("a")
+        raise StopIteration
+
+
 class _QualnameRaisesMeta(type):
     def __getattribute__(cls, name: str) -> Any:
         if name == "__qualname__":
@@ -877,6 +979,10 @@ class TestAttributeValuesExpression:
             # An IndexError from __getitem__ ends the sequence, as Python's
             # iteration protocol reads it.
             pytest.param(_GetItemOnly(stop=0), [], id="getitem-index-error-at-0"),
+            # So does a StopIteration from such a __getitem__, or from the
+            # __next__ of an iterator written as a class.
+            pytest.param(_GetItemStops(), ["a"], id="getitem-stop-iteration"),
+            pytest.param(_IteratorList(), ["a"], id="iterator-stop-iteration"),
         ],
     )
     def test_each_form_is_accepted(self, field: str, value: object, expected: object) -> None:
@@ -1161,6 +1267,38 @@ class TestJobSideTypeDetails:
             "Expression operation count (2) exceeded limit (1)"
         )
 
+    def test_the_checks_read_only_the_caller_limits_of_the_context(self) -> None:
+        # check_environment_templates and known_environment_statuses check
+        # the Job Template under its own profile, as openjd-model does, so a
+        # context create_job refuses (one without EXPR, which the Job
+        # Template declares) is not an error there.
+        job_template = _job_template()
+        narrower = ValidationContext(
+            ModelProfile(
+                revision=job_template.profile.revision, extensions=[ModelExtension.ENV_PARAMS]
+            )
+        )
+        with pytest.raises(ModelValidationError) as excinfo:
+            create_job(
+                job_template=job_template,
+                job_parameter_values={},
+                environment_templates=[_env_template()],
+                validation_context=narrower,
+            )
+        assert str(excinfo.value) == (
+            "create_job requires a context enabling every extension the template declares: "
+            "missing EXPR. An application that does not support an extension should reject "
+            "the template at decode via its supported-extensions list."
+        )
+        kwargs: dict[str, Any] = dict(
+            job_template=job_template,
+            environment_templates=[_env_template()],
+        )
+        assert check_environment_templates(**kwargs, validation_context=narrower) == []
+        assert [
+            _rows(s) for s in known_environment_statuses(**kwargs, validation_context=narrower)
+        ] == [_rows(s) for s in known_environment_statuses(**kwargs)]
+
     def test_environment_parameter_values_keeps_each_argument(self) -> None:
         values = SerializedSymbolTable.from_json_str(
             '[{"name":"Pkgs","type":"list[string]","value":["a"]}]'
@@ -1364,6 +1502,7 @@ class _StoppingSequence(collections.abc.Sequence):  # type: ignore[type-arg]
     [
         pytest.param(_InterruptingList(), KeyboardInterrupt, id="list-subclass-interrupt"),
         pytest.param(_StoppingSequence(), RuntimeError, id="sequence-stop-iteration"),
+        pytest.param(_GeneratorStopsList(), RuntimeError, id="generator-stop-iteration"),
         pytest.param(_OutOfMemoryList(), MemoryError, id="list-subclass-memory-error"),
         pytest.param(_InterruptingSequence(), KeyboardInterrupt, id="sequence-interrupt"),
     ],

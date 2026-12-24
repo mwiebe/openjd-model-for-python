@@ -567,11 +567,18 @@ pure-Python `openjd.sessions.Session` (v0):
    action with `Undefined variable: 'Param.S'` where v0 succeeds. Callers pass
    `environment.resolved_symtab` or `step.resolved_symtab` from `create_job`
    (see `enter_environment` and `run_task` above). When the session's
-   `job_parameter_values` and the given symbol table both carry `Param.P` (or
-   `RawParam.P`) of a parameter that is not a PATH or LIST[PATH], v0 layers
-   the session's value over the symbol table's, and v1 uses the symbol
-   table's: a job value `fromjob` and a symbol table value `fromtab` give the
-   action `fromjob` in v0 and `fromtab` in v1.
+   `job_parameter_values` and the given symbol table both carry a parameter
+   `P`, v0 layers the session's value over the symbol table's, and v1 uses
+   the symbol table's, except for the one symbol v1 builds:
+   1. `Param.P` and `RawParam.P` of a parameter that is not a PATH or
+      LIST[PATH]: a job value `fromjob` and a symbol table value `fromtab`
+      give the action `fromjob` in v0 and `fromtab` in v1.
+   2. `Param.P` of a PATH or LIST[PATH] parameter: both path-map the
+      session's value, so a job value `/src/job` with a rule `/src` → `/dst`
+      gives `/dst/job` in both.
+   3. `RawParam.P` of a PATH or LIST[PATH] parameter: a job value `/src/job`
+      and a symbol table value `/src/tab` give `/src/job` in v0 and
+      `/src/tab` in v1.
 5. v0 binds an `Env.Param.*` or `Env.RawParam.*` entry of a given symbol table
    as an ordinary symbol: unchecked, not path-mapped, in `run_task` as in
    `enter_environment`. v1 binds them only in `enter_environment`, checks

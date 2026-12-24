@@ -1054,7 +1054,10 @@ pub(crate) struct PySubmissionWarning {
 #[pymethods]
 impl PySubmissionWarning {
     /// Where the condition is, written as an error path is
-    /// (``steps[1] -> dependencies[0] -> environment``).
+    /// (``steps[1] -> dependencies[0] -> environment``). When an Environment
+    /// Template is attached, the path names its document first
+    /// (``JobTemplate -> steps[1] -> ...``, or an attachment's label or
+    /// ``EnvironmentTemplate[i]``), as job creation's error paths do.
     #[getter]
     fn path(&self) -> String {
         // openjd-model writes a SubmissionWarning as `"{path}: {message}"`
@@ -1089,7 +1092,9 @@ impl PySubmissionWarning {
 
 /// The caller's ``validation_context``, or the Job Template's own when it
 /// gives none: the one default every function that takes a
-/// ``validation_context`` applies.
+/// ``validation_context`` applies. ``create_job`` applies all of it;
+/// ``check_environment_templates`` and ``known_environment_statuses`` only
+/// its caller limits.
 pub(crate) fn context_or_default(
     job_template: &PyJobTemplate,
     validation_context: Option<&PyValidationContext>,
@@ -1105,8 +1110,12 @@ pub(crate) fn context_or_default(
 /// Parameter value is known (Template Schemas §3.2, last paragraph).
 ///
 /// Items of ``environment_templates`` are an ``EnvironmentTemplate`` or an
-/// ``AttachedEnvironmentTemplate``. ``validation_context`` defaults to the
-/// Job Template's own.
+/// ``AttachedEnvironmentTemplate``. Only the caller limits of
+/// ``validation_context`` apply (it defaults to the Job Template's own): the
+/// Job Template is checked under its own profile and each attachment under
+/// its own, as in openjd-model. So a context ``create_job`` refuses, for
+/// example one without an extension the Job Template declares, is not an
+/// error here.
 ///
 /// Returns the ``SubmissionWarning``s: an attached
 /// Environment that no ``environment:`` entry can reach because a
@@ -1142,10 +1151,11 @@ pub(crate) fn py_check_environment_templates(
 /// before any Job Parameter value is: for each Step of the Job Template,
 /// index for index, every Environment it may consider, with its status
 /// where that is certain and ``EnvironmentStatus.NOT_KNOWN`` where it is
-/// decided only when the Job is created. It raises nothing for the
-/// submission's content, not even for a label (an item of the wrong type
-/// still raises ``TypeError``): call ``check_environment_templates`` for the
-/// errors.
+/// decided only when the Job is created. It takes the same arguments,
+/// ``validation_context`` read as there (its caller limits only). It raises
+/// nothing for the submission's content, not even for a label (an item of
+/// the wrong type still raises ``TypeError``): call
+/// ``check_environment_templates`` for the errors.
 #[cfg_attr(
     feature = "stub-gen",
     gen_stub_pyfunction(module = "openjd._openjd_rs")

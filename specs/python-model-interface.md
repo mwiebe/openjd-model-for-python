@@ -515,7 +515,7 @@ from openjd.model._v1 import check_environment_templates
 warnings = check_environment_templates(
     job_template=template,
     environment_templates=[AttachedEnvironmentTemplate(template=conda, label="conda.yaml")],
-    validation_context=None,  # defaults to the Job Template's own
+    validation_context=None,  # its caller limits; defaults to the Job Template's own
 )
 # list[SubmissionWarning]
 w = warnings[0]
@@ -540,8 +540,13 @@ names no Environment (§3.2.1 item 2), for example `steps[1] ->
 dependencies[0] -> environment: names Environment 'Conda', which is not a
 jobEnvironments entry of the Job Template, and no Environment Template is
 attached. The entry has 'required: false', so it has no effect (Template
-Schemas §3.2.1 item 2).` It raises `ModelValidationError` for a submission
-`create_job` rejects for every Job Parameter value, and
+Schemas §3.2.1 item 2).` Only the caller limits of `validation_context`
+apply: the Job Template is checked under its own profile and each
+attachment under its own, as in openjd-model, so a context `create_job`
+refuses (one without an extension the Job Template declares) is not an
+error here. It raises `ModelValidationError` for a submission
+`create_job`, given the Job Template's own context, rejects for every Job
+Parameter value, and
 `DecodeValidationError` for a label. A submission that passes can still be
 rejected by `create_job`, for a value or an `enableIf` known only then. v0
 has no counterpart.
@@ -552,7 +557,8 @@ What `check_environment_templates` knows of each Step's Environments: for
 each Step of the Job Template, index for index, a `StepEnvironmentStatuses`
 listing every Environment the Step may consider, with its status where that
 is certain and `EnvironmentStatus.NOT_KNOWN` where it depends on a value
-known only at job creation. It takes the same arguments and raises nothing
+known only at job creation. It takes the same arguments, reading
+`validation_context` as `check_environment_templates` does, and raises nothing
 for the submission's content, not even for a label (an item of the wrong type
 still raises `TypeError`); call `check_environment_templates` for the errors. v0
 has no counterpart.
@@ -812,7 +818,7 @@ step.stepEnvironments       # Optional[list[Environment]]
 step.dependencies           # Optional[list[StepDependency]]
 step.host_requirements      # Optional[HostRequirements] (alias: hostRequirements)
 step.resolvedBindings       # Optional[list[str]] — let binding strings
-step.resolved_symtab        # SerializedSymbolTable — the Job- and Step-scope symbols its Tasks reference
+step.resolved_symtab        # SerializedSymbolTable — see below
 # ENV_PARAMS:
 step.environment_parameters         # Optional[list[EnvironmentParameterValues]]
 step.environment_statuses           # Optional[StepEnvironmentStatuses]
@@ -826,6 +832,22 @@ step.environment_parameters_equal(other)                         # bool
 Both arguments are required, as openjd-model's `(&Document, &str)` are:
 Environment names are unique within a document, not across documents. See
 "ENV_PARAMS at job creation" below.
+
+`step.resolved_symtab` is the Step's resolved symbol table from job creation,
+as openjd-model's `Step::resolved_symtab` writes it: of the symbols below,
+those that the `let` bindings and host-side format strings of the Step, its
+script and its Step Environments reference, and no others.
+
+1. `Param.<name>` of a Job Parameter that is not a PATH or LIST[PATH], and
+   `RawParam.<name>` of any Job Parameter.
+2. `RawParam.<name>` of a PATH or LIST[PATH] Job Parameter whose
+   `Param.<name>` is referenced; that `Param.<name>` is not in it.
+3. `Job.Name`, and with ENV_PARAMS `Job.EnvNames`.
+4. `Step.Name` and the Step's `let` values.
+
+Pass it as `Session.run_task`'s required `resolved_symtab` for each of the
+Step's Tasks. The Session adds the path-mapped `Param.<name>` of each PATH and
+LIST[PATH] Job Parameter, and the `Session.*` and `Task.*` symbols.
 
 `Step` defines `__eq__` and `__hash__` by **name only** — two
 ``Step`` instances with the same ``name`` compare equal and hash
@@ -1400,16 +1422,19 @@ refused as PyO3 refuses any `list[FormatString]` argument:
 3. An error the caller's sequence raises while it is read propagates
    unchanged (a `TypeError` included), except where Python's iteration
    protocol reads it as the end of the sequence. By where it is raised:
-   1. From `__iter__`, or from the iterator it returns: it propagates; a
-      `StopIteration` from the iterator's `__next__` ends the sequence.
-   2. From `__getitem__` of a class that defines no `__iter__` (Python's
+   1. From `__iter__` itself: it propagates.
+   2. From the `__next__` of an iterator written as a class: a
+      `StopIteration` ends the sequence; any other error propagates.
+   3. Inside a generator, an `__iter__` written with `yield` (as
+      `collections.abc.Sequence`'s is, which yields `self[i]` until
+      `__getitem__` raises `IndexError`): a `StopIteration`, raised by the
+      generator or by a `__getitem__` it calls, becomes
+      `RuntimeError: generator raised StopIteration` (PEP 479), which
+      propagates; any other error propagates, except the `IndexError` that
+      ends a `collections.abc.Sequence`.
+   4. From `__getitem__` of a class that defines no `__iter__` (Python's
       sequence iterator reads it by index): an `IndexError` or a
       `StopIteration` ends the sequence; any other error propagates.
-   3. From `__getitem__` of a `collections.abc.Sequence`, whose `__iter__`
-      is a generator over `__getitem__`: an `IndexError` ends the sequence;
-      a `StopIteration` becomes `RuntimeError: generator raised
-      StopIteration` (PEP 479), which propagates; any other error
-      propagates.
 4. An error from its `__len__` is ignored, as PyO3 ignores it for every list
    argument.
 5. An error the caller's metaclass raises while PyO3 reads the refused

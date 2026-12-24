@@ -188,12 +188,22 @@ impl PyStep {
         self.inner.script.let_bindings.clone()
     }
 
-    /// The Step's resolved symbol table from job creation: the symbols of
-    /// the Job's and the Step's scope that the Step's Tasks reference
-    /// (``Param.*``, ``RawParam.*``, ``Job.Name``, ``Step.Name``, the Step's
-    /// ``let`` values), and none they do not. Pass it as
-    /// ``Session.run_task``'s required ``resolved_symtab`` for each of its
-    /// Tasks; the Session adds the ``Session.*`` and ``Task.*`` symbols.
+    /// The Step's resolved symbol table from job creation, as openjd-model's
+    /// ``Step::resolved_symtab`` writes it: of the symbols below, those that
+    /// the ``let`` bindings and host-side format strings of the Step, its
+    /// script and its Step Environments reference, and no others.
+    ///
+    /// 1. ``Param.<name>`` of a Job Parameter that is not a PATH or
+    ///    LIST[PATH], and ``RawParam.<name>`` of any Job Parameter.
+    /// 2. ``RawParam.<name>`` of a PATH or LIST[PATH] Job Parameter whose
+    ///    ``Param.<name>`` is referenced; that ``Param.<name>`` is not in it.
+    /// 3. ``Job.Name``, and with ``ENV_PARAMS`` ``Job.EnvNames``.
+    /// 4. ``Step.Name`` and the Step's ``let`` values.
+    ///
+    /// Pass it as ``Session.run_task``'s required ``resolved_symtab`` for
+    /// each of the Step's Tasks. The Session adds the path-mapped
+    /// ``Param.<name>`` of each PATH and LIST[PATH] Job Parameter, and the
+    /// ``Session.*`` and ``Task.*`` symbols.
     #[getter]
     fn resolved_symtab(&self) -> crate::expr::PySerializedSymbolTable {
         crate::expr::PySerializedSymbolTable {
@@ -299,8 +309,8 @@ impl PyStep {
 
     /// ENV_PARAMS: this Step's ``environment_parameters`` entry for the
     /// Environment ``environment`` declared by ``document``, or ``None`` when
-    /// its Sessions do not enter that Environment or it declares no
-    /// parameters. Both are required, because an Environment name is unique
+    /// the Step has none. For a Step from ``create_job`` that is when its
+    /// Sessions do not enter that Environment or it declares no parameters. Both are required, because an Environment name is unique
     /// only within its document. ``document`` must equal the one job creation
     /// recorded, ``index`` and ``label`` included, as for
     /// ``enters_job_environment``. It reads the Step's own

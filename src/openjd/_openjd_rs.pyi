@@ -2971,12 +2971,22 @@ class Step:
     @property
     def resolved_symtab(self) -> SerializedSymbolTable:
         r"""
-        The Step's resolved symbol table from job creation: the symbols of
-        the Job's and the Step's scope that the Step's Tasks reference
-        (``Param.*``, ``RawParam.*``, ``Job.Name``, ``Step.Name``, the Step's
-        ``let`` values), and none they do not. Pass it as
-        ``Session.run_task``'s required ``resolved_symtab`` for each of its
-        Tasks; the Session adds the ``Session.*`` and ``Task.*`` symbols.
+        The Step's resolved symbol table from job creation, as openjd-model's
+        ``Step::resolved_symtab`` writes it: of the symbols below, those that
+        the ``let`` bindings and host-side format strings of the Step, its
+        script and its Step Environments reference, and no others.
+
+        1. ``Param.<name>`` of a Job Parameter that is not a PATH or
+           LIST[PATH], and ``RawParam.<name>`` of any Job Parameter.
+        2. ``RawParam.<name>`` of a PATH or LIST[PATH] Job Parameter whose
+           ``Param.<name>`` is referenced; that ``Param.<name>`` is not in it.
+        3. ``Job.Name``, and with ``ENV_PARAMS`` ``Job.EnvNames``.
+        4. ``Step.Name`` and the Step's ``let`` values.
+
+        Pass it as ``Session.run_task``'s required ``resolved_symtab`` for
+        each of the Step's Tasks. The Session adds the path-mapped
+        ``Param.<name>`` of each PATH and LIST[PATH] Job Parameter, and the
+        ``Session.*`` and ``Task.*`` symbols.
         """
 
     @property
@@ -3054,8 +3064,8 @@ class Step:
         r"""
         ENV_PARAMS: this Step's ``environment_parameters`` entry for the
         Environment ``environment`` declared by ``document``, or ``None`` when
-        its Sessions do not enter that Environment or it declares no
-        parameters. Both are required, because an Environment name is unique
+        the Step has none. For a Step from ``create_job`` that is when its
+        Sessions do not enter that Environment or it declares no parameters. Both are required, because an Environment name is unique
         only within its document. ``document`` must equal the one job creation
         recorded, ``index`` and ``label`` included, as for
         ``enters_job_environment``. It reads the Step's own
@@ -3489,7 +3499,10 @@ class SubmissionWarning:
     def path(self) -> builtins.str:
         r"""
         Where the condition is, written as an error path is
-        (``steps[1] -> dependencies[0] -> environment``).
+        (``steps[1] -> dependencies[0] -> environment``). When an Environment
+        Template is attached, the path names its document first
+        (``JobTemplate -> steps[1] -> ...``, or an attachment's label or
+        ``EnvironmentTemplate[i]``), as job creation's error paths do.
         """
 
     @property
@@ -4889,8 +4902,12 @@ def check_environment_templates(
     Parameter value is known (Template Schemas §3.2, last paragraph).
 
     Items of ``environment_templates`` are an ``EnvironmentTemplate`` or an
-    ``AttachedEnvironmentTemplate``. ``validation_context`` defaults to the
-    Job Template's own.
+    ``AttachedEnvironmentTemplate``. Only the caller limits of
+    ``validation_context`` apply (it defaults to the Job Template's own): the
+    Job Template is checked under its own profile and each attachment under
+    its own, as in openjd-model. So a context ``create_job`` refuses, for
+    example one without an extension the Job Template declares, is not an
+    error here.
 
     Returns the ``SubmissionWarning``s: an attached
     Environment that no ``environment:`` entry can reach because a
@@ -5188,10 +5205,11 @@ def known_environment_statuses(
     before any Job Parameter value is: for each Step of the Job Template,
     index for index, every Environment it may consider, with its status
     where that is certain and ``EnvironmentStatus.NOT_KNOWN`` where it is
-    decided only when the Job is created. It raises nothing for the
-    submission's content, not even for a label (an item of the wrong type
-    still raises ``TypeError``): call ``check_environment_templates`` for the
-    errors.
+    decided only when the Job is created. It takes the same arguments,
+    ``validation_context`` read as there (its caller limits only). It raises
+    nothing for the submission's content, not even for a label (an item of
+    the wrong type still raises ``TypeError``): call
+    ``check_environment_templates`` for the errors.
     """
 
 def merge_job_parameter_definitions(
