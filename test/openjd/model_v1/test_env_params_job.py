@@ -19,7 +19,7 @@ import pickle
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Optional
 
 import pytest
 
@@ -1161,6 +1161,160 @@ class TestJobSideTypeDetails:
             "Expression operation count (2) exceeded limit (1)"
         )
 
+    def test_environment_parameter_values_keeps_each_argument(self) -> None:
+        values = SerializedSymbolTable.from_json_str(
+            '[{"name":"Pkgs","type":"list[string]","value":["a"]}]'
+        )
+        built = EnvironmentParameterValues(document=_CONDA, environment="Conda", values=values)
+        assert (built.document, built.environment) == (_CONDA, "Conda")
+        assert built.values.to_json_str() == values.to_json_str()
+        assert built != EnvironmentParameterValues(document=_JT, environment="Conda", values=values)
+
+    def test_a_range_expr_value_compares_by_the_integers_it_denotes(self) -> None:
+        def values_of(text: str) -> EnvironmentParameterValues:
+            entry = [{"name": "Frames", "type": "range_expr", "value": text}]
+            return EnvironmentParameterValues(
+                document=_JT,
+                environment="E",
+                values=SerializedSymbolTable.from_json_str(json.dumps(entry)),
+            )
+
+        assert values_of("1-3").values_equal(values_of("3,2,1")) is True
+        assert values_of("1-3").values_equal(values_of("1-4")) is False
+
+    def test_discarded_host_requirements_are_in_step_then_environment_order(self) -> None:
+        def attributes(*names: str) -> dict[str, Any]:
+            return {"attributes": [{"name": n, "anyOf": "{{ None }}"} for n in names]}
+
+        template = {
+            "specificationVersion": "jobtemplate-2023-09",
+            "extensions": _EXTS,
+            "name": "J",
+            "jobEnvironments": [
+                {"name": "G1", "hostRequirements": attributes("attr.g1"), "variables": {"A": "1"}},
+                {
+                    "name": "G2",
+                    "hostRequirements": attributes("attr.g2a", "attr.g2b"),
+                    "variables": {"A": "1"},
+                },
+            ],
+            "steps": [
+                {
+                    "name": "S",
+                    "hostRequirements": attributes("attr.s1", "attr.s2"),
+                    "script": _ON_RUN,
+                }
+            ],
+        }
+        step = create_job(job_template=_job_template(template), job_parameter_values={}).steps[0]
+        assert [
+            (None if d.environment is None else d.environment.environment, d.name)
+            for d in step.discarded_host_requirements
+        ] == [
+            (None, "attr.s1"),
+            (None, "attr.s2"),
+            ("G1", "attr.g1"),
+            ("G2", "attr.g2a"),
+            ("G2", "attr.g2b"),
+        ]
+
+    def test_an_attached_environment_supersedes_with_attached_scope(self) -> None:
+        env_template = {
+            "specificationVersion": "environment-2023-09",
+            "extensions": _EXTS,
+            "environment": {"name": "A", "exclusiveGroup": "g", "variables": {"X": "1"}},
+        }
+        template = {
+            "specificationVersion": "jobtemplate-2023-09",
+            "extensions": _EXTS,
+            "name": "J",
+            "jobEnvironments": [{"name": "B", "exclusiveGroup": "g", "variables": {"X": "2"}}],
+            "steps": [{"name": "S", "script": _ON_RUN}],
+        }
+        attached = Document.environment_template(index=0, label="a.yaml")
+        job = create_job(
+            job_template=_job_template(template),
+            job_parameter_values={},
+            environment_templates=[
+                AttachedEnvironmentTemplate(template=_env_template(env_template), label="a.yaml")
+            ],
+        )
+        statuses = job.steps[0].environment_statuses
+        assert statuses is not None
+        a, b = statuses.environments
+        assert (a.scope, a.status) == (EnvironmentScope.ATTACHED, EnvironmentStatus.ENTERED)
+        assert b.status == EnvironmentStatus.SUPERSEDED
+        assert b.superseded_by is not None
+        assert (b.superseded_by.document, b.superseded_by.environment) == (attached, "A")
+        assert b.superseded_by.scope == EnvironmentScope.ATTACHED
+
+    def test_an_attachment_compares_by_identity_and_does_not_pickle(self) -> None:
+        attached = AttachedEnvironmentTemplate(template=_env_template(), label="x")
+        assert attached == attached
+        assert attached != AttachedEnvironmentTemplate(template=_env_template(), label="x")
+        with pytest.raises(TypeError) as excinfo:
+            pickle.dumps(attached)
+        assert str(excinfo.value) == (
+            "cannot pickle 'openjd.model._v1.template.AttachedEnvironmentTemplate' object"
+        )
+
+    def test_a_submission_warning_is_not_hashable(self) -> None:
+        [warning] = check_environment_templates(
+            job_template=_job_template(), environment_templates=[]
+        )
+        with pytest.raises(TypeError) as excinfo:
+            hash(warning)
+        assert str(excinfo.value) == "unhashable type: 'openjd.model._v1.job.SubmissionWarning'"
+
+
+@pytest.mark.parametrize("where", ["step", "step-environment"])
+@pytest.mark.parametrize(
+    "value, error",
+    [
+        pytest.param(None, "missing field `resolvedSymTab`", id="missing"),
+        pytest.param(
+            "null",
+            "invalid type: null, expected a JSON array of symbol table entries for `resolvedSymTab`",
+            id="null",
+        ),
+        pytest.param(
+            "{}",
+            "invalid type: map, expected a JSON array of symbol table entries for `resolvedSymTab`",
+            id="map",
+        ),
+        pytest.param(
+            "5",
+            "invalid type: a number, expected a JSON array of symbol table entries for "
+            "`resolvedSymTab`",
+            id="number",
+        ),
+        pytest.param(
+            '"x"',
+            'invalid type: string "x", expected a JSON array of symbol table entries for '
+            "`resolvedSymTab`",
+            id="string",
+        ),
+    ],
+)
+def test_each_resolved_symtab_of_a_step_must_be_a_symbol_table_array(
+    where: str, value: Optional[str], error: str
+) -> None:
+    # deserialize_step refuses a Step, or a Step Environment, whose
+    # resolvedSymTab is missing or not a JSON array, naming the field.
+    step: dict[str, Any] = {
+        "name": "S",
+        "resolvedSymTab": [],
+        "script": _ON_RUN,
+        "stepEnvironments": [{"name": "E", "variables": {"A": "1"}, "resolvedSymTab": []}],
+    }
+    target = step if where == "step" else step["stepEnvironments"][0]
+    del target["resolvedSymTab"]
+    if value is not None:
+        target["resolvedSymTab"] = json.loads(value)
+    with pytest.raises(ValueError) as excinfo:
+        deserialize_step(step)
+    assert str(excinfo.value).startswith(f"failed to deserialize Step: {error} at line ")
+
 
 def test_caller_limits_has_no_env_params_opt_in() -> None:
     with pytest.raises(TypeError) as excinfo:
@@ -1192,11 +1346,24 @@ class _InterruptingSequence(collections.abc.Sequence):  # type: ignore[type-arg]
         return FormatString("a")
 
 
+class _StoppingSequence(collections.abc.Sequence):  # type: ignore[type-arg]
+    # collections.abc.Sequence's __iter__ is a generator over __getitem__, so
+    # a StopIteration raised here becomes a RuntimeError (PEP 479).
+    def __len__(self) -> int:
+        return 2
+
+    def __getitem__(self, index: Any) -> Any:
+        if index == 1:
+            raise StopIteration
+        return FormatString("a")
+
+
 @pytest.mark.parametrize("field", ["any_of", "all_of"])
 @pytest.mark.parametrize(
     "value, raised",
     [
         pytest.param(_InterruptingList(), KeyboardInterrupt, id="list-subclass-interrupt"),
+        pytest.param(_StoppingSequence(), RuntimeError, id="sequence-stop-iteration"),
         pytest.param(_OutOfMemoryList(), MemoryError, id="list-subclass-memory-error"),
         pytest.param(_InterruptingSequence(), KeyboardInterrupt, id="sequence-interrupt"),
     ],

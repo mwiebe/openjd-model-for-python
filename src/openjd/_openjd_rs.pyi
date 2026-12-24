@@ -307,9 +307,19 @@ class AttachedEnvironmentTemplate:
     The longest label, in bytes, that job creation accepts.
     """
     @property
-    def template(self) -> EnvironmentTemplate: ...
+    def template(self) -> EnvironmentTemplate:
+        r"""
+        The attached Environment Template.
+        """
+
     @property
-    def label(self) -> typing.Optional[builtins.str]: ...
+    def label(self) -> typing.Optional[builtins.str]:
+        r"""
+        The attachment's label, which names it in error paths and in its
+        ``Document``, or ``None`` for an attachment named by its position
+        (``EnvironmentTemplate[i]``).
+        """
+
     def __new__(
         cls, *, template: EnvironmentTemplate, label: typing.Optional[builtins.str] = None
     ) -> AttachedEnvironmentTemplate: ...
@@ -764,11 +774,26 @@ class EnvironmentParameterValues:
     """
 
     @property
-    def document(self) -> Document: ...
+    def document(self) -> Document:
+        r"""
+        The document that defines the Environment the values are for.
+        """
+
     @property
-    def environment(self) -> builtins.str: ...
+    def environment(self) -> builtins.str:
+        r"""
+        The name of the Environment the values are for, unique within
+        ``document``.
+        """
+
     @property
-    def values(self) -> SerializedSymbolTable: ...
+    def values(self) -> SerializedSymbolTable:
+        r"""
+        The values, one entry per parameter keyed by its bare name and typed
+        with the parameter's expression type. PATH values are not
+        path-mapped.
+        """
+
     def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
     def __hash__(self) -> builtins.int: ...
     def __new__(
@@ -800,9 +825,10 @@ class EnvironmentParameterValues:
         path-mapped with its rules.
 
         ``base`` is required: the rest of the Environment's symbol table,
-        normally its own ``resolved_symtab``, whose other symbols
-        (``Job.Name``, ``Job.EnvNames``, ``Param.*``) the Session needs and
-        does not build itself.
+        normally its own ``resolved_symtab``, which carries the job-scope
+        symbols the Environment references (among them ``Job.Name``,
+        ``Job.EnvNames`` and ``Param.*``), and none it does not. The Session
+        builds none of them itself.
 
         Raises ``ValueError`` when ``values`` does not read, ``base`` is not a
         JSON array, or the result has more than the symbol table entry cap.
@@ -830,9 +856,17 @@ class EnvironmentRef:
     """
 
     @property
-    def document(self) -> Document: ...
+    def document(self) -> Document:
+        r"""
+        The document that defines the Environment.
+        """
+
     @property
-    def environment(self) -> builtins.str: ...
+    def environment(self) -> builtins.str:
+        r"""
+        The Environment's name, unique within ``document``.
+        """
+
     def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
     def __hash__(self) -> builtins.int: ...
     def __new__(cls, *, document: Document, environment: builtins.str) -> EnvironmentRef: ...
@@ -1614,9 +1648,13 @@ class Job:
         r"""
         ENV_PARAMS: the Job Environments (the attached Environments, then the
         ``jobEnvironments`` entries) that ``step``, one of this Job's
-        ``steps``, enters, in ``job_environments`` order. Without
-        ``Step.environment_statuses`` (no document of the Job lists
-        ``ENV_PARAMS``) that is every one. The Step's own
+        ``steps``, enters. Without ``Step.environment_statuses`` (no document
+        of the Job lists ``ENV_PARAMS``) that is every one, in
+        ``job_environments`` order. Otherwise it is the statuses' ``ENTERED``
+        rows whose scope is not ``STEP``, in row order, which for a Step from
+        ``create_job`` is ``job_environments`` order. The rows are read as
+        written: a Step from ``deserialize_step`` is not checked against
+        ``job_environments``, for order, repeats or names. The Step's own
         ``step_environments`` are entered after these and are not listed.
         """
 
@@ -2778,9 +2816,11 @@ class Session:
         most recently entered environment. A failure after that fails the
         action, and the environment still counts as exited.
 
-        ENV_PARAMS: `onExit` binds the `Env.Param.*` / `Env.RawParam.*` values
-        the environment was entered with, and ignores those entries of
-        `resolved_symtab`.
+        `resolved_symtab` is optional. Without one, or with one the session
+        can't build, `onExit` resolves against the symbol table the
+        environment was entered with. ENV_PARAMS: `onExit` binds the
+        `Env.Param.*` / `Env.RawParam.*` values the environment was entered
+        with, and ignores those entries of `resolved_symtab`.
 
         Waits for the action thread, which logs through Python's `logging`,
         so don't call it while holding a lock that a logging handler takes.
@@ -2931,8 +2971,12 @@ class Step:
     @property
     def resolved_symtab(self) -> SerializedSymbolTable:
         r"""
-        The Step's resolved symbol table from job creation: the full symbol
-        table to pass to ``Session.run_task`` for each of its Tasks.
+        The Step's resolved symbol table from job creation: the symbols of
+        the Job's and the Step's scope that the Step's Tasks reference
+        (``Param.*``, ``RawParam.*``, ``Job.Name``, ``Step.Name``, the Step's
+        ``let`` values), and none they do not. Pass it as
+        ``Session.run_task``'s required ``resolved_symtab`` for each of its
+        Tasks; the Session adds the ``Session.*`` and ``Task.*`` symbols.
         """
 
     @property
@@ -2997,8 +3041,11 @@ class Step:
         ``Job.entered_job_environments(step)`` or ``StepEnvironmentStatus.document``
         rather than building one. True for any document and name when
         ``environment_statuses`` is ``None``, since a Step then enters every
-        Environment of the Job; otherwise False for a document or name the Job
-        doesn't have.
+        Environment of the Job; otherwise whether the Step has an ``ENTERED``
+        row for it whose scope is not ``STEP``. For a Step from
+        ``create_job`` that is False for a document or name the Job doesn't
+        have; the rows of a Step from ``deserialize_step`` are read as
+        written.
         """
 
     def environment_parameters_for(
@@ -3011,8 +3058,9 @@ class Step:
         parameters. Both are required, because an Environment name is unique
         only within its document. ``document`` must equal the one job creation
         recorded, ``index`` and ``label`` included, as for
-        ``enters_job_environment``; a document or name the Job doesn't have
-        also gives ``None``.
+        ``enters_job_environment``. It reads the Step's own
+        ``environment_parameters``, so for a Step from ``create_job`` a
+        document or name the Job doesn't have also gives ``None``.
         """
 
     def enters_same_job_environments(self, other: Step) -> builtins.bool:

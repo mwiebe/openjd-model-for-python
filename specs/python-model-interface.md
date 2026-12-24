@@ -519,7 +519,7 @@ warnings = check_environment_templates(
 )
 # list[SubmissionWarning]
 w = warnings[0]
-w.path        # str, as an error path is written: "steps[1] -> dependencies[0] -> environment"
+w.path        # str, as an error path is written: "JobTemplate -> steps[1] -> dependencies[0] -> environment"
 w.message     # str
 str(w)        # "<path>: <message>"
 ```
@@ -527,7 +527,9 @@ str(w)        # "<path>: <message>"
 `SubmissionWarning` (in `openjd.model._v1.job`, and at the top level of
 `openjd.model._v1` with `AttachedEnvironmentTemplate`, as openjd-model's crate
 root exports both) mirrors openjd-model's `SubmissionWarning`; its `path` is
-the path joined as error paths are. Two compare equal when `path` and
+the path joined as error paths are, which names the document first
+(`JobTemplate`, or an attachment's label or `EnvironmentTemplate[i]`) when an
+Environment Template is attached and not otherwise. Two compare equal when `path` and
 `message` are; it is not hashable, as openjd-model derives `Eq` and not
 `Hash` for it.
 
@@ -781,9 +783,14 @@ job.entered_job_environments(step)  # list[EnvironmentRef]
 entry: `Document.environment_template(index=i, label=label)` for an attached
 Environment, `Document.job_template()` for the Job Template's own. It is
 `None` when no Environment Template is attached. `entered_job_environments`
-lists the Job Environments `step` enters, in `job_environments` order; when
-`step.environment_statuses` is `None` that is every one. The Step's own
-`step_environments` are entered after them and are not listed.
+lists the Job Environments `step` enters. When `step.environment_statuses` is
+`None` that is every one, in `job_environments` order. Otherwise it is the
+`ENTERED` rows of `step.environment_statuses` whose scope is not `STEP`, in
+row order, which for a Step from `create_job` is `job_environments` order. The
+rows are read as written: a Step from `deserialize_step` is not checked
+against `job_environments`, so its rows' order, repeats and names are listed
+as they are, as in openjd-model. The Step's own `step_environments` are
+entered after them and are not listed.
 
 `job.parameters` lists the parameters of the job template in definition order,
 then the other entries, from environment templates, in byte-wise name order
@@ -805,7 +812,7 @@ step.stepEnvironments       # Optional[list[Environment]]
 step.dependencies           # Optional[list[StepDependency]]
 step.host_requirements      # Optional[HostRequirements] (alias: hostRequirements)
 step.resolvedBindings       # Optional[list[str]] — let binding strings
-step.resolved_symtab        # SerializedSymbolTable — the job-scope symbols the Step's Tasks reference
+step.resolved_symtab        # SerializedSymbolTable — the Job- and Step-scope symbols its Tasks reference
 # ENV_PARAMS:
 step.environment_parameters         # Optional[list[EnvironmentParameterValues]]
 step.environment_statuses           # Optional[StepEnvironmentStatuses]
@@ -1106,13 +1113,16 @@ equal only when kind, `index` and `label` all are, so pass the lookups a
 document job creation recorded (`job.job_environment_documents`,
 `job.entered_job_environments(step)`, `StepEnvironmentStatus.document`) rather
 than building an Environment Template's: `Document.environment_template(index=0)`
-without its label finds nothing. `Document.job_template()` is safe to build. A
-document or name the Job doesn't have gives `None` from
-`environment_parameters_for`, and `False` from `enters_job_environment`,
-except on a Step whose `environment_statuses` is `None` (no document of the
-Job lists ENV_PARAMS): its Sessions enter every Environment of the Job, so
-`enters_job_environment` is `True` for any document and name, as in
-openjd-model. `EnvironmentRef(*,
+without its label finds nothing. `Document.job_template()` is safe to build.
+The two lookups read the Step's own rows and values, not the Job:
+`environment_parameters_for` gives `None` for a document and name the Step has
+no values for, and `enters_job_environment` is `True` only for one with an
+`ENTERED` row whose scope is not `STEP`. So for a Step from `create_job`, a
+document or name the Job doesn't have gives `None` and `False`; a Step from
+`deserialize_step` gives what its rows say. On a Step whose
+`environment_statuses` is `None` (no document of the Job lists ENV_PARAMS),
+its Sessions enter every Environment of the Job, so `enters_job_environment`
+is `True` for any document and name, as in openjd-model. `EnvironmentRef(*,
 document, environment)` names one Environment of the Job; Environment names
 are unique within a document, not across documents, so a consumer keys an
 Environment on both. Both pickle.
@@ -1176,13 +1186,17 @@ values under.
 `step.environment_parameters_equal(other)` are the two tests a scheduler
 uses before it runs Tasks of two Steps in one Session without exiting and
 entering the Job Environments between them. The values compare by type and
-string form, so a FLOAT `1.50` is not `1.5`.
+string form (Template Schemas §3.2.2), so a FLOAT `1.50` is not `1.5`, except
+a RANGE_EXPR, which compares by the integers it denotes, so `1-3` equals
+`3,2,1`; `EnvironmentParameterValues.values_equal` compares the same way.
 
 `step.discarded_host_requirements` lists the host requirements that resolved
 to nothing for the Step and were discarded (Template Schemas §3.3), each a
 `DiscardedHostRequirement` with `environment` (`Optional[EnvironmentRef]`,
 `None` for the Step's own), `kind` (`HostRequirementKind.AMOUNT` or
-`ATTRIBUTE`) and `name`.
+`ATTRIBUTE`) and `name`: the Step's own first, then each entered Job
+Environment's, in the Job's Environment order, each in written order with
+amounts first.
 
 v0 has none of these: its `Job` and `Step` have no ENV_PARAMS fields.
 
@@ -1383,10 +1397,19 @@ refused as PyO3 refuses any `list[FormatString]` argument:
    being read.
 2. A sequence with an element that is not a `FormatString` with
    `TypeError: 'int' object is not an instance of 'FormatString'`.
-3. An error the caller's sequence raises while it is read, from `__iter__`
-   or `__getitem__` (a `TypeError` included), propagates unchanged, except an
-   `IndexError` or `StopIteration` from `__getitem__`, which ends the
-   sequence, as Python's iteration protocol reads it.
+3. An error the caller's sequence raises while it is read propagates
+   unchanged (a `TypeError` included), except where Python's iteration
+   protocol reads it as the end of the sequence. By where it is raised:
+   1. From `__iter__`, or from the iterator it returns: it propagates; a
+      `StopIteration` from the iterator's `__next__` ends the sequence.
+   2. From `__getitem__` of a class that defines no `__iter__` (Python's
+      sequence iterator reads it by index): an `IndexError` or a
+      `StopIteration` ends the sequence; any other error propagates.
+   3. From `__getitem__` of a `collections.abc.Sequence`, whose `__iter__`
+      is a generator over `__getitem__`: an `IndexError` ends the sequence;
+      a `StopIteration` becomes `RuntimeError: generator raised
+      StopIteration` (PEP 479), which propagates; any other error
+      propagates.
 4. An error from its `__len__` is ignored, as PyO3 ignores it for every list
    argument.
 5. An error the caller's metaclass raises while PyO3 reads the refused

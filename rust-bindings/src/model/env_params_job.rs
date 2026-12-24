@@ -163,6 +163,7 @@ impl PyEnvironmentRef {
         }
     }
 
+    /// The document that defines the Environment.
     #[getter]
     fn document(&self) -> PyDocument {
         PyDocument {
@@ -170,6 +171,7 @@ impl PyEnvironmentRef {
         }
     }
 
+    /// The Environment's name, unique within ``document``.
     #[getter]
     fn environment(&self) -> &str {
         &self.inner.environment
@@ -242,6 +244,7 @@ impl PyEnvironmentParameterValues {
         }
     }
 
+    /// The document that defines the Environment the values are for.
     #[getter]
     fn document(&self) -> PyDocument {
         PyDocument {
@@ -249,11 +252,16 @@ impl PyEnvironmentParameterValues {
         }
     }
 
+    /// The name of the Environment the values are for, unique within
+    /// ``document``.
     #[getter]
     fn environment(&self) -> &str {
         &self.inner.environment
     }
 
+    /// The values, one entry per parameter keyed by its bare name and typed
+    /// with the parameter's expression type. PATH values are not
+    /// path-mapped.
     #[getter]
     fn values(&self) -> PySerializedSymbolTable {
         PySerializedSymbolTable {
@@ -280,9 +288,10 @@ impl PyEnvironmentParameterValues {
     /// path-mapped with its rules.
     ///
     /// ``base`` is required: the rest of the Environment's symbol table,
-    /// normally its own ``resolved_symtab``, whose other symbols
-    /// (``Job.Name``, ``Job.EnvNames``, ``Param.*``) the Session needs and
-    /// does not build itself.
+    /// normally its own ``resolved_symtab``, which carries the job-scope
+    /// symbols the Environment references (among them ``Job.Name``,
+    /// ``Job.EnvNames`` and ``Param.*``), and none it does not. The Session
+    /// builds none of them itself.
     ///
     /// Raises ``ValueError`` when ``values`` does not read, ``base`` is not a
     /// JSON array, or the result has more than the symbol table entry cap.
@@ -935,6 +944,7 @@ impl PyAttachedEnvironmentTemplate {
         AttachedEnvironmentTemplate::is_valid_label(label)
     }
 
+    /// The attached Environment Template.
     #[getter]
     fn template(&self) -> PyEnvironmentTemplate {
         PyEnvironmentTemplate {
@@ -942,6 +952,9 @@ impl PyAttachedEnvironmentTemplate {
         }
     }
 
+    /// The attachment's label, which names it in error paths and in its
+    /// ``Document``, or ``None`` for an attachment named by its position
+    /// (``EnvironmentTemplate[i]``).
     #[getter]
     fn label(&self) -> Option<&str> {
         self.label.as_deref()
@@ -1074,7 +1087,10 @@ impl PySubmissionWarning {
     }
 }
 
-fn context_or_default(
+/// The caller's ``validation_context``, or the Job Template's own when it
+/// gives none: the one default every function that takes a
+/// ``validation_context`` applies.
+pub(crate) fn context_or_default(
     job_template: &PyJobTemplate,
     validation_context: Option<&PyValidationContext>,
 ) -> openjd_model::types::ValidationContext {

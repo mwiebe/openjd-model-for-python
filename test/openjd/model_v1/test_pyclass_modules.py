@@ -441,3 +441,21 @@ def test_attachment_types_are_also_at_the_top_level(name: str, submodule: str) -
     assert getattr(v1, name) is getattr(
         importlib.import_module(f"openjd.model._v1.{submodule}"), name
     )
+
+
+@pytest.mark.parametrize(
+    "name, module",
+    [
+        ("check_environment_templates", "openjd.model._v1"),
+        ("known_environment_statuses", "openjd.model._v1"),
+        ("is_environment_parameter_symbol", "openjd.model._v1.job"),
+    ],
+)
+def test_env_params_function_is_exported_by_its_module(name: str, module: str) -> None:
+    """The interface spec's Module Layout names the module of each ENV_PARAMS
+    function; that module exports it, in its ``__all__``."""
+    import importlib
+
+    exporting = importlib.import_module(module)
+    assert getattr(exporting, name) is getattr(_openjd_rs, name)
+    assert name in exporting.__all__

@@ -12,7 +12,9 @@ use openjd_model::PathParameterOptions;
 
 use crate::expr::expr_value::py_to_expr_value;
 
-use super::env_params_job::{attached_refs, extract_attachments, PyAttachedEnvironmentTemplateArg};
+use super::env_params_job::{
+    attached_refs, context_or_default, extract_attachments, PyAttachedEnvironmentTemplateArg,
+};
 use super::errors::model_err_to_py;
 use super::job::{PyEnvironment, PyJob, PyStep};
 use super::template::{PyEnvironmentTemplate, PyJobTemplate};
@@ -122,12 +124,7 @@ pub(crate) fn py_create_job(
     )
     .map_err(model_err_to_py)?;
 
-    // Use the caller-supplied validation_context if given; otherwise
-    // derive the default one from the template's declared profile.
-    let ctx = match validation_context {
-        Some(vc) => vc.inner.clone(),
-        None => job_template.inner.default_validation_context(),
-    };
+    let ctx = context_or_default(job_template, validation_context);
     let job = openjd_model::create_job(&job_template.inner, &attached, &params, &ctx)
         .map_err(model_err_to_py)?;
     Ok(PyJob { inner: job })

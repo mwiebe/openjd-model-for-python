@@ -566,17 +566,31 @@ pure-Python `openjd.sessions.Session` (v0):
    `job_parameter_values`, whose `onEnter` reads `{{Param.S}}`, fails the
    action with `Undefined variable: 'Param.S'` where v0 succeeds. Callers pass
    `environment.resolved_symtab` or `step.resolved_symtab` from `create_job`
-   (see `enter_environment` and `run_task` above).
-5. `ActionState` becomes a Rust enum (not `str, Enum`) — string comparison
+   (see `enter_environment` and `run_task` above). When the session's
+   `job_parameter_values` and the given symbol table both carry `Param.P` (or
+   `RawParam.P`) of a parameter that is not a PATH or LIST[PATH], v0 layers
+   the session's value over the symbol table's, and v1 uses the symbol
+   table's: a job value `fromjob` and a symbol table value `fromtab` give the
+   action `fromjob` in v0 and `fromtab` in v1.
+5. v0 binds an `Env.Param.*` or `Env.RawParam.*` entry of a given symbol table
+   as an ordinary symbol: unchecked, not path-mapped, in `run_task` as in
+   `enter_environment`. v1 binds them only in `enter_environment`, checks
+   them, path-maps the PATH ones, and refuses them in `run_task` (see
+   `enter_environment` and `run_task` above). So a `run_task` whose symbol
+   table has `Env.Param.X` succeeds in v0 and raises `SessionError` (the
+   wrapper: `SessionRuntimeError`) in v1, and an `enter_environment` whose
+   symbol table has `Env.Param.X` without `Env.RawParam.X` succeeds in v0
+   and is refused in v1.
+6. `ActionState` becomes a Rust enum (not `str, Enum`) — string comparison
    like `state == "running"` breaks, must use `state == ActionState.RUNNING`.
-6. v0's internal submodules `openjd.sessions._runner_base` and
+7. v0's internal submodules `openjd.sessions._runner_base` and
    `openjd.sessions._action_filter` have no v1 counterpart: `ScriptRunnerState`
    (v0's `str` Enum in `_runner_base`) is the binding's enum, exported from
    `openjd.sessions._v1`, and `ActionMonitoringFilter` (in `_action_filter`)
    is not in v1.
-7. Both v1 classes take v1's own types: a v0 `PathMappingRule` or
+8. Both v1 classes take v1's own types: a v0 `PathMappingRule` or
    `PosixSessionUser` raises `TypeError`.
-8. The binding alone also takes no `callback` in its constructor and no
+9. The binding alone also takes no `callback` in its constructor and no
    `log_task_banner` in `run_task`, and has no `get_enabled_extensions`. The
    wrapper has every public name the v0 `Session` has, these three included,
    but ignores `log_task_banner` (it logs the Task banner whatever the value)

@@ -345,14 +345,13 @@ class TestMemoryAccountingInOpenjdExpr0_10_1:  # noqa: N801
 
 
 class TestRegexCacheMemory:
-    """openjd-expr 0.18.1 (openjd-rs#368) bounds the regex cache at 32 patterns
-    per evaluation and charges each cached pattern at least 1 MiB (the
-    compiled-size limit) plus its length to the memory budget. Since
-    openjd-expr 0.19.0 (openjd-rs#644) a regex compiled uncached is charged
-    the same while its function runs, so every regex function needs room for
-    one entry, and the cache gives up its entries when a value needs their
-    memory. The operation side is pinned in
-    ``test_string_operation_counting.py``."""
+    """openjd-expr bounds the regex cache at 32 patterns per evaluation
+    (openjd-rs#368) and charges each cached pattern at least 1 MiB (the
+    compiled-size limit) plus its length to the memory budget. A regex
+    compiled uncached is charged the same while its function runs
+    (openjd-rs#644), so every regex function needs room for one entry, and
+    the cache gives up its entries when a value needs their memory. The
+    operation side is pinned in ``test_string_operation_counting.py``."""
 
     MIB = 1 << 20
 

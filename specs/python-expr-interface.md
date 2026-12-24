@@ -595,7 +595,9 @@ A cache miss costs at least `64 + len(pattern)` operations, more for a
 pattern whose program is larger, and a search its estimated cost
 (openjd-rs `specs/expr/evaluator.md`, "Operation Counting");
 `re_search('a' * 500, r'b')` is 78 operations. A larger `memory_limit`
-does not fail where a smaller one passes.
+does not fail where a smaller one passes
+(`TestRegexCacheMemory.test_a_larger_memory_limit_never_fails_where_a_smaller_one_passes`
+in `test/openjd/expr/test_memory.py`).
 
 ### `EvalResult`
 

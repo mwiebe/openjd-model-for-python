@@ -117,7 +117,9 @@ def test_exit_without_a_table_uses_the_enter_time_table(
         session.cleanup()
 
 
-def test_a_job_environment_entered_without_a_table_resolves_job_name(tmp_path: Path) -> None:
+def test_a_job_environment_entered_with_its_own_symbol_table_resolves_job_name(
+    tmp_path: Path,
+) -> None:
     out = tmp_path / "out.txt"
     job_template = decode_job_template(
         supported_extensions=["EXPR"],
@@ -254,8 +256,9 @@ def test_an_environment_template_wrap_hook_sees_its_own_parameters(
 ) -> None:
     """A wrap hook reads its own ``Param.*`` from the wrap Environment's symbol
     table. A Job Environment from ``create_job`` is entered with its own
-    filtered symbol table (openjd-rs#632), so a wrap Environment without a
-    symbol table of its own has no ``Param.Prefix``.
+    filtered symbol table (openjd-rs#632), so a wrap Environment whose own
+    symbol table is empty (``create_environment`` without
+    ``job_parameter_values``) has no ``Param.Prefix``.
     ``create_environment(..., job_parameter_values=...)`` gives the wrap
     Environment the symbol table ``openjd run`` gives it, and ``create_job``
     attaches the Environment Template (openjd-rs#680), so

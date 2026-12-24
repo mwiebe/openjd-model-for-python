@@ -109,9 +109,13 @@ impl PyJob {
 
     /// ENV_PARAMS: the Job Environments (the attached Environments, then the
     /// ``jobEnvironments`` entries) that ``step``, one of this Job's
-    /// ``steps``, enters, in ``job_environments`` order. Without
-    /// ``Step.environment_statuses`` (no document of the Job lists
-    /// ``ENV_PARAMS``) that is every one. The Step's own
+    /// ``steps``, enters. Without ``Step.environment_statuses`` (no document
+    /// of the Job lists ``ENV_PARAMS``) that is every one, in
+    /// ``job_environments`` order. Otherwise it is the statuses' ``ENTERED``
+    /// rows whose scope is not ``STEP``, in row order, which for a Step from
+    /// ``create_job`` is ``job_environments`` order. The rows are read as
+    /// written: a Step from ``deserialize_step`` is not checked against
+    /// ``job_environments``, for order, repeats or names. The Step's own
     /// ``step_environments`` are entered after these and are not listed.
     fn entered_job_environments(&self, step: &PyStep) -> Vec<PyEnvironmentRef> {
         self.inner
@@ -184,8 +188,12 @@ impl PyStep {
         self.inner.script.let_bindings.clone()
     }
 
-    /// The Step's resolved symbol table from job creation: the full symbol
-    /// table to pass to ``Session.run_task`` for each of its Tasks.
+    /// The Step's resolved symbol table from job creation: the symbols of
+    /// the Job's and the Step's scope that the Step's Tasks reference
+    /// (``Param.*``, ``RawParam.*``, ``Job.Name``, ``Step.Name``, the Step's
+    /// ``let`` values), and none they do not. Pass it as
+    /// ``Session.run_task``'s required ``resolved_symtab`` for each of its
+    /// Tasks; the Session adds the ``Session.*`` and ``Task.*`` symbols.
     #[getter]
     fn resolved_symtab(&self) -> crate::expr::PySerializedSymbolTable {
         crate::expr::PySerializedSymbolTable {
@@ -278,8 +286,11 @@ impl PyStep {
     /// ``Job.entered_job_environments(step)`` or ``StepEnvironmentStatus.document``
     /// rather than building one. True for any document and name when
     /// ``environment_statuses`` is ``None``, since a Step then enters every
-    /// Environment of the Job; otherwise False for a document or name the Job
-    /// doesn't have.
+    /// Environment of the Job; otherwise whether the Step has an ``ENTERED``
+    /// row for it whose scope is not ``STEP``. For a Step from
+    /// ``create_job`` that is False for a document or name the Job doesn't
+    /// have; the rows of a Step from ``deserialize_step`` are read as
+    /// written.
     #[pyo3(signature = (*, document, environment))]
     fn enters_job_environment(&self, document: &PyDocument, environment: &str) -> bool {
         self.inner
@@ -292,8 +303,9 @@ impl PyStep {
     /// parameters. Both are required, because an Environment name is unique
     /// only within its document. ``document`` must equal the one job creation
     /// recorded, ``index`` and ``label`` included, as for
-    /// ``enters_job_environment``; a document or name the Job doesn't have
-    /// also gives ``None``.
+    /// ``enters_job_environment``. It reads the Step's own
+    /// ``environment_parameters``, so for a Step from ``create_job`` a
+    /// document or name the Job doesn't have also gives ``None``.
     #[pyo3(signature = (*, document, environment))]
     fn environment_parameters_for(
         &self,

@@ -822,9 +822,11 @@ impl PySession {
     /// most recently entered environment. A failure after that fails the
     /// action, and the environment still counts as exited.
     ///
-    /// ENV_PARAMS: `onExit` binds the `Env.Param.*` / `Env.RawParam.*` values
-    /// the environment was entered with, and ignores those entries of
-    /// `resolved_symtab`.
+    /// `resolved_symtab` is optional. Without one, or with one the session
+    /// can't build, `onExit` resolves against the symbol table the
+    /// environment was entered with. ENV_PARAMS: `onExit` binds the
+    /// `Env.Param.*` / `Env.RawParam.*` values the environment was entered
+    /// with, and ignores those entries of `resolved_symtab`.
     ///
     /// Waits for the action thread, which logs through Python's `logging`,
     /// so don't call it while holding a lock that a logging handler takes.
