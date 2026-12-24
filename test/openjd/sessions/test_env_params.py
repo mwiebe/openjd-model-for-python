@@ -176,7 +176,8 @@ def test_the_values_are_bound_until_the_environment_is_exited(tmp_path: Path) ->
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX source paths map to POSIX paths")
 def test_a_symbol_table_with_both_names_for_a_value_is_bound_as_given(tmp_path: Path) -> None:
     # A producer other than environment_symbol_table writes the same form:
-    # the session uses Env.Param and Env.RawParam of a non-PATH value as sent.
+    # the session uses Env.Param and Env.RawParam of a non-PATH value as sent,
+    # each its own value; it does not derive one from the other.
     out = tmp_path / "out.txt"
     job = _job(out)
     table = _table(
@@ -184,7 +185,7 @@ def test_a_symbol_table_with_both_names_for_a_value_is_bound_as_given(tmp_path: 
             {"name": "Env.Param.Seats", "type": "int", "value": "7"},
             {"name": "Env.RawParam.Dir", "type": "string", "value": "/src/x"},
             {"name": "Env.RawParam.Dirs", "type": "list[string]", "value": []},
-            {"name": "Env.RawParam.Seats", "type": "int", "value": "7"},
+            {"name": "Env.RawParam.Seats", "type": "int", "value": "9"},
         ]
     )
     session = _session(tmp_path)
@@ -192,7 +193,7 @@ def test_a_symbol_table_with_both_names_for_a_value_is_bound_as_given(tmp_path: 
         session.enter_environment(environment=job.job_environments[0], resolved_symtab=table)
         _settle(session)
         _assert_succeeded(session)
-        assert out.read_text() == "enter|7|/dst/x|/src/x|||7\n"
+        assert out.read_text() == "enter|7|/dst/x|/src/x|||9\n"
     finally:
         session.cleanup()
 

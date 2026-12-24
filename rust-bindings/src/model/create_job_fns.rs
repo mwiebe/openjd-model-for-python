@@ -413,7 +413,9 @@ pub(crate) fn py_evaluate_let_bindings(
 /// The Step, and each of its `stepEnvironments`, must carry
 /// `resolvedSymTab` as a JSON array of symbol table entries, as job
 /// creation writes it: a payload where it is missing, `null` or not an
-/// array raises `ValueError`, naming the field. The ENV_PARAMS fields (`environmentStatuses`,
+/// array raises `ValueError`, naming the field; a caller whose payload
+/// carries the symbol table apart from the Step adds it to the dict first.
+/// The ENV_PARAMS fields (`environmentStatuses`,
 /// `environmentParameters`, `discardedHostRequirements`) are optional and
 /// read as written; they are not checked against a Job.
 #[cfg_attr(

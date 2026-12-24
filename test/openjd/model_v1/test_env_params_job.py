@@ -297,7 +297,10 @@ class TestCreateJob:
             "Job Template in error paths."
         )
 
-    @pytest.mark.parametrize("item", ["conda.yaml", 1, (None, "x"), ("x",)])
+    @pytest.mark.parametrize(
+        "item",
+        ["conda.yaml", 1, (None, "x"), ("x",), pytest.param(_job_template(), id="job-template")],
+    )
     def test_an_item_of_the_wrong_type_is_refused(self, item: Any) -> None:
         with pytest.raises(TypeError) as excinfo:
             create_job(
@@ -1177,6 +1180,18 @@ class TestJobSideTypeDetails:
         assert renamed != written
         assert renamed.values_equal(written) is True
 
+        # The same text under another type is a different value.
+        def one(type_name: str) -> EnvironmentParameterValues:
+            entry = [{"name": "Seats", "type": type_name, "value": "4"}]
+            return EnvironmentParameterValues(
+                document=_JT,
+                environment="Lic",
+                values=SerializedSymbolTable.from_json_str(json.dumps(entry)),
+            )
+
+        assert one("int").values_equal(one("int")) is True
+        assert one("int").values_equal(one("string")) is False
+
     def test_environment_ref_fields_and_hash(self) -> None:
         ref = EnvironmentRef(document=_CONDA, environment="Conda")
         assert (ref.document, ref.environment) == (_CONDA, "Conda")
@@ -1374,7 +1389,7 @@ class TestJobSideTypeDetails:
         # A Step let binding over max_eval_operations leaves the Step no
         # fixed set, so its rows are NOT_KNOWN; with the Job Template's own
         # limits they are ENTERED.
-        template = {
+        template: dict[str, Any] = {
             "specificationVersion": "jobtemplate-2023-09",
             "extensions": _EXTS,
             "name": "J",
@@ -1409,6 +1424,33 @@ class TestJobSideTypeDetails:
         assert statuses(limited) == [
             [("E", EnvironmentStatus.NOT_KNOWN), ("F", EnvironmentStatus.NOT_KNOWN)]
         ]
+        # Without the let, an environment: entry's enableIf over the limit
+        # does the same; an Environment's own enableIf over the limit reads
+        # ENTERED, and check_environment_templates raises for it.
+        template["steps"][0].pop("let")
+        template["steps"][0]["dependencies"][0]["enableIf"] = "len(Job.EnvNames) + 1 + 2 + 3 > 0"
+        job_template = _job_template(template)
+        limited = ValidationContext(
+            job_template.profile, caller_limits=CallerLimits(max_eval_operations=1)
+        )
+        assert statuses(limited) == [
+            [("E", EnvironmentStatus.NOT_KNOWN), ("F", EnvironmentStatus.NOT_KNOWN)]
+        ]
+        template["steps"][0].pop("dependencies")
+        job_template = _job_template(template)
+        limited = ValidationContext(
+            job_template.profile, caller_limits=CallerLimits(max_eval_operations=1)
+        )
+        assert statuses(limited) == [[("F", EnvironmentStatus.ENTERED)]]
+        with pytest.raises(ModelValidationError) as excinfo:
+            check_environment_templates(job_template=job_template, validation_context=limited)
+        assert str(excinfo.value) == (
+            "1 validation error for JobTemplate\njobEnvironments[1] -> enableIf:\n"
+            "\tcould not be evaluated: Expression operation count (2) exceeded limit (1). "
+            "Evaluated for Step 'S'.\n"
+            "  len(Job.EnvNames) + 1 > 2\n"
+            "  ^~~~~~~~~~~~~~~~~"
+        )
 
     def test_environment_parameter_values_keeps_each_argument(self) -> None:
         values = SerializedSymbolTable.from_json_str(

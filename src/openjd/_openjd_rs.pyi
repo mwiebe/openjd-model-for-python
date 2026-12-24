@@ -4438,8 +4438,9 @@ class EnvironmentStatus(enum.Enum):
     Only from ``known_environment_statuses``, before the Job is
     created: which status it has, or for an ``ON_REQUEST`` one whether
     the Step considers it at all, depends on an ``enableIf`` that is not
-    known before then, or the Step has an error (for example a ``let``
-    binding over the caller limits), so it has no fixed set.
+    known before then, or the Step has an error in its ``let`` bindings
+    or its ``environment:`` entries (for example one over the caller
+    limits), so it has no fixed set.
     """
     UNRECOGNIZED = ...
     r"""
@@ -5162,7 +5163,9 @@ def deserialize_step(step_dict: dict) -> Step:
     The Step, and each of its `stepEnvironments`, must carry
     `resolvedSymTab` as a JSON array of symbol table entries, as job
     creation writes it: a payload where it is missing, `null` or not an
-    array raises `ValueError`, naming the field. The ENV_PARAMS fields (`environmentStatuses`,
+    array raises `ValueError`, naming the field; a caller whose payload
+    carries the symbol table apart from the Step adds it to the dict first.
+    The ENV_PARAMS fields (`environmentStatuses`,
     `environmentParameters`, `discardedHostRequirements`) are optional and
     read as written; they are not checked against a Job.
     """
@@ -5230,8 +5233,11 @@ def known_environment_statuses(
     index for index, every Environment it may consider, with its status
     where that is certain and ``EnvironmentStatus.NOT_KNOWN`` where it is
     decided only when the Job is created, or where the Step has an error
-    that leaves it no fixed set (such as a ``let`` binding or ``enableIf``
-    over the caller limits). It takes the same arguments,
+    that leaves it no fixed set: a Step ``let`` binding, or an
+    ``environment:`` entry's ``enableIf``, over the caller limits. An
+    Environment's own ``enableIf`` over the caller limits is not one of
+    these: its row reads ``ENTERED``, as openjd-model 0.20.0 gives it, and
+    ``check_environment_templates`` raises for it. It takes the same arguments,
     ``validation_context`` read as there (its caller limits only). It raises
     nothing for the submission's content, not even for a label (an item of
     the wrong type still raises ``TypeError``): call

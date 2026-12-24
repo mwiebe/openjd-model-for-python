@@ -562,8 +562,10 @@ each Step of the Job Template, index for index, a `StepEnvironmentStatuses`
 listing every Environment the Step may consider, with its status where that
 is certain and `EnvironmentStatus.NOT_KNOWN` where it depends on a value
 known only at job creation, or where the Step has an error that leaves it no
-fixed set, such as a `let` binding or `enableIf` over the caller limits (as
-in openjd-model). It takes the same arguments, reading
+fixed set: a Step `let` binding, or an `environment:` entry's `enableIf`, over
+the caller limits. An Environment's own `enableIf` over the caller limits is
+not one of these: its row reads `ENTERED`, as openjd-model 0.20.0 gives it,
+and `check_environment_templates` raises for it. It takes the same arguments, reading
 `validation_context` as `check_environment_templates` does (so its caller
 limits can turn a Step's rows `NOT_KNOWN`), and raises nothing
 for the submission's content, not even for a label (an item of the wrong type
@@ -2468,6 +2470,8 @@ a JSON array of symbol table entries, as job creation writes it: a payload
 where it is missing, `null` or not an array raises `ValueError`, naming the
 field (``failed to deserialize Step: missing field `resolvedSymTab` at line 1
 column ...``).
-The ENV_PARAMS fields (`environmentStatuses`, `environmentParameters`,
+A caller whose payload carries the symbol table apart from the Step, or its
+Environments as separate entities, adds `resolvedSymTab` to each dict before
+the call. The ENV_PARAMS fields (`environmentStatuses`, `environmentParameters`,
 `discardedHostRequirements`) are optional and read as written: they are not
 checked against a Job (see `Job.entered_job_environments`).

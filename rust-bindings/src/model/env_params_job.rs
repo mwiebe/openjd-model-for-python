@@ -518,8 +518,9 @@ pub(crate) enum PyEnvironmentStatus {
     /// Only from ``known_environment_statuses``, before the Job is
     /// created: which status it has, or for an ``ON_REQUEST`` one whether
     /// the Step considers it at all, depends on an ``enableIf`` that is not
-    /// known before then, or the Step has an error (for example a ``let``
-    /// binding over the caller limits), so it has no fixed set.
+    /// known before then, or the Step has an error in its ``let`` bindings
+    /// or its ``environment:`` entries (for example one over the caller
+    /// limits), so it has no fixed set.
     NOT_KNOWN = 4,
     /// A status this version does not know, read from JSON a later version
     /// wrote. The Environment is not entered.
@@ -1163,8 +1164,11 @@ pub(crate) fn py_check_environment_templates(
 /// index for index, every Environment it may consider, with its status
 /// where that is certain and ``EnvironmentStatus.NOT_KNOWN`` where it is
 /// decided only when the Job is created, or where the Step has an error
-/// that leaves it no fixed set (such as a ``let`` binding or ``enableIf``
-/// over the caller limits). It takes the same arguments,
+/// that leaves it no fixed set: a Step ``let`` binding, or an
+/// ``environment:`` entry's ``enableIf``, over the caller limits. An
+/// Environment's own ``enableIf`` over the caller limits is not one of
+/// these: its row reads ``ENTERED``, as openjd-model 0.20.0 gives it, and
+/// ``check_environment_templates`` raises for it. It takes the same arguments,
 /// ``validation_context`` read as there (its caller limits only). It raises
 /// nothing for the submission's content, not even for a label (an item of
 /// the wrong type still raises ``TypeError``): call
