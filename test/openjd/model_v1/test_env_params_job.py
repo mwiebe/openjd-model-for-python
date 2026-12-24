@@ -514,7 +514,9 @@ class TestParameters:
             "attached Environment Template 0."
         )
 
-    def test_known_environment_statuses_never_raises(self) -> None:
+    def test_known_environment_statuses_raises_nothing_for_a_label_job_creation_refuses(
+        self,
+    ) -> None:
         # openjd-model's known_environment_statuses returns statuses with no
         # Result, so a label job creation refuses gives statuses too.
         def rows(labels: list[str]) -> list[list[tuple[str, Any]]]:
@@ -1327,11 +1329,13 @@ class TestJobSideTypeDetails:
                 environment_templates=[_env_template()],
                 validation_context=limited,
             )
-        assert str(excinfo.value).startswith(
+        assert str(excinfo.value) == (
             "1 validation error for Submission\n"
             "EnvironmentTemplate[0] -> environment -> variables -> P:\n"
             "\tFailed to parse interpolation expression at [0, 21]. "
-            "Expression operation count (2) exceeded limit (1)"
+            "Expression operation count (2) exceeded limit (1)\n"
+            "  Env.Param.Pkgs[0]\n"
+            "  ~~~~~~~~~~^~~~"
         )
 
     def test_the_checks_read_only_the_caller_limits_of_the_context(self) -> None:
@@ -1365,6 +1369,46 @@ class TestJobSideTypeDetails:
         assert [
             _rows(s) for s in known_environment_statuses(**kwargs, validation_context=narrower)
         ] == [_rows(s) for s in known_environment_statuses(**kwargs)]
+
+    def test_known_environment_statuses_reads_the_caller_limits(self) -> None:
+        # A Step let binding over max_eval_operations leaves the Step no
+        # fixed set, so its rows are NOT_KNOWN; with the Job Template's own
+        # limits they are ENTERED.
+        template = {
+            "specificationVersion": "jobtemplate-2023-09",
+            "extensions": _EXTS,
+            "name": "J",
+            "jobEnvironments": [
+                {"name": "E", "activation": "ON_REQUEST", "variables": {"A": "1"}},
+                {"name": "F", "enableIf": "len(Job.EnvNames) + 1 > 2", "variables": {"A": "1"}},
+            ],
+            "steps": [
+                {
+                    "name": "S",
+                    "let": ["x = len(Job.EnvNames) + 1 + 2 + 3"],
+                    "dependencies": [{"environment": "E", "enableIf": "x > 0"}],
+                    "script": _ON_RUN,
+                }
+            ],
+        }
+        job_template = _job_template(template)
+
+        def statuses(context: Optional[ValidationContext]) -> list[list[Any]]:
+            return [
+                [(r.environment, r.status) for r in s.environments]
+                for s in known_environment_statuses(
+                    job_template=job_template, validation_context=context
+                )
+            ]
+
+        entered = [[("E", EnvironmentStatus.ENTERED), ("F", EnvironmentStatus.ENTERED)]]
+        assert statuses(None) == entered
+        limited = ValidationContext(
+            job_template.profile, caller_limits=CallerLimits(max_eval_operations=1)
+        )
+        assert statuses(limited) == [
+            [("E", EnvironmentStatus.NOT_KNOWN), ("F", EnvironmentStatus.NOT_KNOWN)]
+        ]
 
     def test_environment_parameter_values_keeps_each_argument(self) -> None:
         values = SerializedSymbolTable.from_json_str(
@@ -1477,7 +1521,13 @@ class TestJobSideTypeDetails:
             ],
         )
         assert attached.path == "JobTemplate -> steps[1] -> dependencies[0] -> environment"
-        assert str(attached).startswith(f"{attached.path}: names Environment 'Missing'")
+        assert str(attached) == f"{attached.path}: {attached.message}"
+        assert attached.message == (
+            "names Environment 'Missing', which is not a jobEnvironments entry of the Job "
+            "Template, and none of the attached Environment Templates (other.yaml) defines "
+            "it. The entry has 'required: false', so it has no effect (Template Schemas "
+            "§3.2.1 item 2)."
+        )
 
     def test_a_submission_warning_is_not_hashable(self) -> None:
         [warning] = check_environment_templates(

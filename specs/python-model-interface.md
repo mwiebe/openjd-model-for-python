@@ -561,8 +561,11 @@ What `check_environment_templates` knows of each Step's Environments: for
 each Step of the Job Template, index for index, a `StepEnvironmentStatuses`
 listing every Environment the Step may consider, with its status where that
 is certain and `EnvironmentStatus.NOT_KNOWN` where it depends on a value
-known only at job creation. It takes the same arguments, reading
-`validation_context` as `check_environment_templates` does, and raises nothing
+known only at job creation, or where the Step has an error that leaves it no
+fixed set, such as a `let` binding or `enableIf` over the caller limits (as
+in openjd-model). It takes the same arguments, reading
+`validation_context` as `check_environment_templates` does (so its caller
+limits can turn a Step's rows `NOT_KNOWN`), and raises nothing
 for the submission's content, not even for a label (an item of the wrong type
 still raises `TypeError`); call `check_environment_templates` for the errors. v0
 has no counterpart.
@@ -2453,5 +2456,18 @@ payload is a serialised ``openjd_model::job::Step`` (i.e. a
 from openjd._openjd_rs import deserialize_step
 
 step = deserialize_step(step_dict_from_service)
-session.run_task(step.script, ...)
+session.run_task(
+    step_script=step.script,
+    resolved_symtab=step.resolved_symtab,
+    task_parameter_values=...,
+)
 ```
+
+The Step, and each of its `stepEnvironments`, must carry `resolvedSymTab` as
+a JSON array of symbol table entries, as job creation writes it: a payload
+where it is missing, `null` or not an array raises `ValueError`, naming the
+field (``failed to deserialize Step: missing field `resolvedSymTab` at line 1
+column ...``).
+The ENV_PARAMS fields (`environmentStatuses`, `environmentParameters`,
+`discardedHostRequirements`) are optional and read as written: they are not
+checked against a Job (see `Job.entered_job_environments`).

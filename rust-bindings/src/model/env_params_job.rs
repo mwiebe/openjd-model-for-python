@@ -516,8 +516,10 @@ pub(crate) enum PyEnvironmentStatus {
     /// Step's set (§4 item 7); ``superseded_by`` names it.
     SUPERSEDED = 3,
     /// Only from ``known_environment_statuses``, before the Job is
-    /// created: which status it has depends on a value that is not known
-    /// yet.
+    /// created: which status it has, or for an ``ON_REQUEST`` one whether
+    /// the Step considers it at all, depends on an ``enableIf`` that is not
+    /// known before then, or the Step has an error (for example a ``let``
+    /// binding over the caller limits), so it has no fixed set.
     NOT_KNOWN = 4,
     /// A status this version does not know, read from JSON a later version
     /// wrote. The Environment is not entered.
@@ -1160,7 +1162,9 @@ pub(crate) fn py_check_environment_templates(
 /// before any Job Parameter value is: for each Step of the Job Template,
 /// index for index, every Environment it may consider, with its status
 /// where that is certain and ``EnvironmentStatus.NOT_KNOWN`` where it is
-/// decided only when the Job is created. It takes the same arguments,
+/// decided only when the Job is created, or where the Step has an error
+/// that leaves it no fixed set (such as a ``let`` binding or ``enableIf``
+/// over the caller limits). It takes the same arguments,
 /// ``validation_context`` read as there (its caller limits only). It raises
 /// nothing for the submission's content, not even for a label (an item of
 /// the wrong type still raises ``TypeError``): call
