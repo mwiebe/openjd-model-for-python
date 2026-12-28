@@ -36,6 +36,7 @@ from openjd._openjd_rs import (
     FormatString,
     SerializedSymbolTable,
     SymbolTable,
+    _reconstruct_serialized_symtab,
     build_symbol_table,
     evaluate_expression,
     parse_expression,
@@ -113,7 +114,10 @@ class ParameterValue:
         self.value = value
 
 def serialized(name):
-    return json.dumps([{"name": name, "type": "int", "value": "1"}])
+    # The long name is the second entry, so every entry's name is checked.
+    return json.dumps(
+        [{"name": "A", "type": "int", "value": "1"}, {"name": name, "type": "int", "value": "1"}]
+    )
 
 def session():
     return rs.Session(
@@ -423,8 +427,14 @@ def test_the_longest_name_in_a_serialized_symbol_table_converts() -> None:
     assert evaluate_expression(_name(65), values=symbols).item() == 1
 
 
-def test_a_longer_name_in_a_serialized_symbol_table_raises() -> None:
-    text = json.dumps([{"name": _name(66), "type": "int", "value": "1"}])
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_a_longer_name_in_a_serialized_symbol_table_raises(position: int) -> None:
+    entries = [{"name": f"A{i}", "type": "int", "value": "1"} for i in range(3)]
+    entries[position]["name"] = _name(66)
+    text = json.dumps(entries)
     with pytest.raises(ValueError) as excinfo:
         SerializedSymbolTable.from_json_str(text)
+    assert str(excinfo.value) == "Symbol tables may be nested at most 65 levels deep"
+    with pytest.raises(ValueError) as excinfo:
+        _reconstruct_serialized_symtab(text)
     assert str(excinfo.value) == "Symbol tables may be nested at most 65 levels deep"

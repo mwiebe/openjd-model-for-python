@@ -218,8 +218,9 @@ def test_deep_expr_type_round_trips_through_pickle() -> None:
 # rebuild the table from its dotted paths.
 #
 # Fix path: bound the depth in openjd-expr's ``SymbolTable::set_table``
-# and ``set``, or make its ``Clone`` and ``Drop`` iterative; the binding
-# can't measure a table that holds a key with a ``.`` in it.
+# and ``set``, or make its ``Clone`` and ``Drop`` iterative. The binding
+# can only walk a table by dotted name, which can't reach a key stored
+# with a ``.`` in it, so it can't measure the table it is given.
 
 
 @pytest.mark.xfail(

@@ -25,9 +25,13 @@ pub(crate) struct PySymbolTable {
 /// symbol with at most `MAX_EXPRESSION_DEPTH` property accesses after its
 /// first name (`a.b.c` is three names, two accesses), so no expression can
 /// name a symbol nested deeper. The dict conversion recurses once per dict,
-/// and openjd-expr's `SymbolTable` once per name when it is copied or
-/// dropped, so without a limit a dict that contains itself, or a symbol
-/// nested thousands of names deep, overflows the stack and kills the process.
+/// and openjd-expr's `SymbolTable::set` nests one table per name of a dotted
+/// key, which the table then recurses through when it is copied or dropped,
+/// so without a limit a dict that contains itself, or a dotted key thousands
+/// of names long, overflows the stack and kills the process. A dotted key
+/// whose value is a dict is stored as one literal key (`set_table`), which
+/// no expression can name at all, so counting its names too refuses nothing
+/// an expression can use.
 const MAX_SYMBOL_NAMES: usize = openjd_expr::MAX_EXPRESSION_DEPTH + 1;
 
 /// The number of names in the dotted path of `key` in a symbol table
