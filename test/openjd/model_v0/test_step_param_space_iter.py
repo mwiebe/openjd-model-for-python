@@ -754,7 +754,16 @@ class TestJobStepParameterSpaceCombinationNames:
                 taskParameterDefinitions={"A": {"type": "NOPE", "range": ["1"]}},
                 combination="A",
             )
-        assert {e["loc"][0] for e in excinfo.value.errors()} == {"taskParameterDefinitions"}
+        assert [(e["loc"], e["msg"]) for e in excinfo.value.errors()] == [
+            (
+                ("taskParameterDefinitions", "A", "RangeListTaskParameterDefinition", "type"),
+                "Input should be 'INT', 'FLOAT', 'STRING', 'PATH' or 'CHUNK[INT]'",
+            ),
+            (
+                ("taskParameterDefinitions", "A", "RangeExpressionTaskParameterDefinition", "type"),
+                "Input should be 'INT', 'FLOAT', 'STRING', 'PATH' or 'CHUNK[INT]'",
+            ),
+        ]
 
     @pytest.mark.parametrize(
         "combination,expected_len",

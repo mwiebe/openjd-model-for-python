@@ -131,6 +131,58 @@ class TestParameterSpaceAccessor:
         )
         assert step.parameter_space.combination == "Frame_Range * _Quality"
 
+    @pytest.mark.parametrize(
+        "names, combination, expected",
+        [
+            pytest.param(
+                ["B"],
+                "BB",
+                [
+                    "references unknown parameter 'BB'.",
+                    "parameter 'B' missing from combination expression.",
+                ],
+                id="adjacent copies of the one name",
+            ),
+            pytest.param(
+                ["A", "B"],
+                "A * BB",
+                [
+                    "references unknown parameter 'BB'.",
+                    "parameter 'B' missing from combination expression.",
+                ],
+                id="undefined name replaces a defined one",
+            ),
+            pytest.param(
+                ["A", "B"],
+                "A * A * B",
+                ["parameter 'A' appears more than once in combination."],
+                id="repeated name",
+            ),
+        ],
+    )
+    def test_combination_names_each_parameter_once(
+        self, names: list[str], combination: str, expected: list[str]
+    ) -> None:
+        """Template Schemas §3.4.3 constraint 4: each identifier names a defined
+        task parameter, and each parameter occurs exactly once. The v1 half of
+        ``TestCombinationParameterNames`` in ``model_v0``; the messages are the
+        Rust crate's own."""
+        with pytest.raises(ModelValidationError) as excinfo:
+            _decode_step(
+                {
+                    "taskParameterDefinitions": [
+                        {"name": name, "type": "INT", "range": [1, 2]} for name in names
+                    ],
+                    "combination": combination,
+                }
+            )
+        count = len(expected)
+        header = f"{count} validation error{'s' if count > 1 else ''} for JobTemplate"
+        body = "".join(
+            f"\nsteps[0] -> parameterSpace -> combination:\n\t{message}" for message in expected
+        )
+        assert str(excinfo.value) == header + body
+
     def test_camelcase_alias(self) -> None:
         """``taskParameterDefinitions`` is a camelCase alias for
         ``task_parameter_definitions``."""

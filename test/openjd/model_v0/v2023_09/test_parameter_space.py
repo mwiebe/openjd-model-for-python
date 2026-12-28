@@ -1339,15 +1339,15 @@ class TestCombinationParameterNames:
         assert [e["msg"] for e in errors] == [f"Value error, {m}" for m in expected]
 
     @pytest.mark.parametrize(
-        "names,combination",
+        "names,combination,undefined",
         (
-            pytest.param(["B"], "BB", id="adjacent copies of the one name"),
-            pytest.param(["B"], "XY", id="one undefined name for one parameter"),
-            pytest.param(["A", "B"], "A * BB", id="undefined name replaces a defined one"),
+            pytest.param(["B"], "BB", "BB", id="adjacent copies of the one name"),
+            pytest.param(["B"], "XY", "XY", id="one undefined name for one parameter"),
+            pytest.param(["A", "B"], "A * BB", "BB", id="undefined name replaces a defined one"),
         ),
     )
     def test_decode_job_template_rejects_before_create_job(
-        self, names: list[str], combination: str
+        self, names: list[str], combination: str, undefined: str
     ) -> None:
         # The template must fail to decode, so create_job never sees the name and
         # never raises a bare KeyError for it.
@@ -1368,12 +1368,10 @@ class TestCombinationParameterNames:
             decode_job_template(template=template)
 
         # THEN
-        undefined = combination.replace("A * ", "")
-        missing = "B"
         assert str(excinfo.value) == (
             "2 validation errors for JobTemplate\n"
             "steps[0] -> parameterSpace -> combination:\n"
-            f"\tExpression missing parameters: {missing}\n"
+            "\tExpression missing parameters: B\n"
             "steps[0] -> parameterSpace -> combination:\n"
             f"\tExpression references undefined parameters: {undefined}"
         )
