@@ -25,8 +25,8 @@ pub(crate) struct PySymbolTable {
 /// symbol with at most `MAX_EXPRESSION_DEPTH` property accesses after its
 /// first name (`a.b.c` is three names, two accesses), so no expression can
 /// name a symbol nested deeper. The dict conversion recurses once per dict,
-/// and openjd-expr's `SymbolTable::set` nests one table per name of a dotted
-/// key, which the table then recurses through when it is copied or dropped,
+/// and openjd-expr's `SymbolTable::set` nests one symbol table per name of a
+/// dotted key, which it then recurses through when it is copied or dropped,
 /// so without a limit a dict that contains itself, or a dotted key thousands
 /// of names long, overflows the stack and kills the process. A dotted key
 /// whose value is a dict is stored as one literal key (`set_table`), which
@@ -47,11 +47,11 @@ fn symbol_names(names_above: usize, key: &str) -> PyResult<usize> {
     Ok(names)
 }
 
-/// Refuse a transport table with an entry whose `name` has more than
+/// Refuse a serialized symbol table with an entry whose `name` has more than
 /// `MAX_SYMBOL_NAMES` names, as the `dict` conversion refuses one: its
-/// `to_symtab`, and a `Session` given it, would nest one table per name.
-fn check_serialized_symbol_names(table: &openjd_expr::SerializedSymbolTable) -> PyResult<()> {
-    for entry in table.as_value().as_array().into_iter().flatten() {
+/// `to_symtab`, and a `Session` given it, would nest one symbol table per name.
+fn check_serialized_symbol_names(symtab: &openjd_expr::SerializedSymbolTable) -> PyResult<()> {
+    for entry in symtab.as_value().as_array().into_iter().flatten() {
         if let Some(name) = entry.get("name").and_then(|n| n.as_str()) {
             symbol_names(0, name)?;
         }

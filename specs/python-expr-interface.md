@@ -344,9 +344,9 @@ every `values=` or `symtab=` argument that takes a `dict`, and
 `SerializedSymbolTable.from_json_str` and its unpickling, which check each
 entry's `name`. One path that is too long refuses the whole call, including
 the shallow symbols beside it. A `SymbolTable` given as a value inside the
-`dict` is not measured, so a table built that way can hold a longer path, and
-then neither pickles nor `copy.deepcopy`s, since both rebuild it from its
-dotted paths (`test/openjd/expr/test_known_gaps.py`).
+`dict` is not measured, so a symbol table built that way can hold a longer
+path, and then neither pickles nor `copy.deepcopy`s, since both rebuild it from
+its dotted paths (`test/openjd/expr/test_known_gaps.py`).
 
 `keys` returns the top-level namespaces; `symbols` returns every
 fully-qualified dotted leaf path. Both are sets and are documented

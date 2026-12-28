@@ -208,19 +208,19 @@ def test_deep_expr_type_round_trips_through_pickle() -> None:
 # ── A SymbolTable nested in a SymbolTable is not measured ──
 #
 # ``SymbolTable({"X": inner})`` stores ``inner`` as a subtable without
-# reading how deep it is, so a loop that nests a table in a new one
-# 10,000 times builds a table 10,000 levels deep. openjd-expr's
+# reading how deep it is, so a loop that nests a symbol table in a new
+# one 10,000 times builds a symbol table 10,000 levels deep. openjd-expr's
 # ``SymbolTable`` copies and drops itself recursively, one level per
 # name, and the process dies with SIGSEGV. A ``dict`` or a dotted key
-# that deep raises ``ValueError`` (``test_value_nesting.py``). A table
-# built this way can also hold a path longer than 65 names, and then
+# that deep raises ``ValueError`` (``test_value_nesting.py``). A symbol
+# table built this way can also hold a path longer than 65 names, and then
 # ``pickle`` and ``copy.deepcopy`` raise that ``ValueError``, since both
-# rebuild the table from its dotted paths.
+# rebuild the symbol table from its dotted paths.
 #
 # Fix path: bound the depth in openjd-expr's ``SymbolTable::set_table``
 # and ``set``, or make its ``Clone`` and ``Drop`` iterative. The binding
-# can only walk a table by dotted name, which can't reach a key stored
-# with a ``.`` in it, so it can't measure the table it is given.
+# can only walk a symbol table by dotted name, which can't reach a key
+# stored with a ``.`` in it, so it can't measure the one it is given.
 
 
 @pytest.mark.xfail(
