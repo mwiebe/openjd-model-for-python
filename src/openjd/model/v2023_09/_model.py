@@ -38,6 +38,7 @@ from .._capabilities import (
 )
 from .._internal import (
     CombinationExpressionParser,
+    combination_identifier_errors,
     validate_step_parameter_space_dimensions,
     validate_step_parameter_space_chunk_constraint,
     validate_unique_elements,
@@ -1809,6 +1810,9 @@ class StepParameterSpace(OpenJDModel_v2023_09):
     def _validate_parameter_space(cls, v: str, info: ValidationInfo) -> str:
         if v is None:
             return v
+        if "taskParameterDefinitions" not in info.data:
+            # taskParameterDefinitions failed validation, and its error is reported.
+            return v
         param_defs = cast(
             dict[Identifier, TaskRangeParameter], info.data["taskParameterDefinitions"]
         )
@@ -1865,7 +1869,8 @@ class StepParameterSpaceDefinition(OpenJDModel_v2023_09):
 
         # Ensure that the 'combination' string:
         #   a) is a properly formed combination expression; and
-        #   b) references all available task parameters exactly once each
+        #   b) references all available task parameters exactly once each, and
+        #      nothing else (§3.4.3 constraint 4)
         #   c) does not include a CHUNK[INT] parameter in an associative expression
 
         try:
@@ -1873,58 +1878,17 @@ class StepParameterSpaceDefinition(OpenJDModel_v2023_09):
         except (ExpressionError, TokenError) as e:
             raise ValueError(str(e))
 
-        expr_identifiers = list[str]()
-        parse_tree.collect_identifiers(expr_identifiers)
-        unique_expr_identifiers = set(expr_identifiers)
-        parameter_names = [param.name for param in parameter_def_list]
-        unique_parameter_names = set(parameter_names)
-
-        errors = list[InitErrorDetails]()
-        if len(unique_expr_identifiers) < len(unique_parameter_names):
-            # Missing some parameter identifiers in the expression
-            missing = sorted(list(unique_parameter_names - unique_expr_identifiers))
-            errors.append(
-                InitErrorDetails(
-                    type="value_error",
-                    loc=("combination",),
-                    ctx={
-                        "error": ValueError(f"Expression missing parameters: {','.join(missing)}")
-                    },
-                    input=combination,
-                )
+        errors = [
+            InitErrorDetails(
+                type="value_error",
+                loc=("combination",),
+                ctx={"error": ValueError(message)},
+                input=combination,
             )
-        if len(unique_parameter_names) < len(unique_expr_identifiers):
-            # Have some extra parameters referenced in the expression
-            extra = sorted(list(unique_expr_identifiers - unique_parameter_names))
-            errors.append(
-                InitErrorDetails(
-                    type="value_error",
-                    loc=("combination",),
-                    ctx={
-                        "error": ValueError(
-                            f"Expression references undefined parameters: {','.join(extra)}"
-                        )
-                    },
-                    input=combination,
-                )
+            for message in combination_identifier_errors(
+                parse_tree, (param.name for param in parameter_def_list)
             )
-        if len(expr_identifiers) != len(unique_expr_identifiers):
-            # Some parameter names are used more than once in the expression
-            duplicates = sorted(
-                [id for id in expr_identifiers if id not in unique_expr_identifiers]
-            )
-            errors.append(
-                InitErrorDetails(
-                    type="value_error",
-                    loc=("combination",),
-                    ctx={
-                        "error": ValueError(
-                            f"Expression can only reference each parameter once: {','.join(duplicates)} "
-                        )
-                    },
-                    input=combination,
-                )
-            )
+        ]
 
         # If a parameter has type CHUNK[INT], get its name
         chunk_parameter = None

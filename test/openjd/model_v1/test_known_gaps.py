@@ -139,6 +139,43 @@ def test_v0_range_string_renders_in_canonical_form(text: str, expected: str) -> 
     assert str(IntRangeExpr.from_str(text)) == expected
 
 
+# ── A hand-built StepParameterSpace may repeat or leave out a parameter ──
+#
+# §3.4.3 constraint 4 says each task parameter occurs exactly once in the
+# combination. v0's job-side ``StepParameterSpace`` refuses a space that breaks
+# it (``TestJobStepParameterSpaceCombinationNames`` in
+# ``model_v0/test_step_param_space_iter.py``). openjd-model 0.18.0's iterator
+# refuses an unknown name but iterates ``A * A * B`` as 8 tasks and ``A`` alone
+# as 2 tasks without B. Template validation refuses both in each implementation,
+# so only a hand-built space reaches this.
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="openjd-model 0.18.0 iterates a combination that repeats or omits a parameter",
+)
+@pytest.mark.parametrize(
+    "combination",
+    [
+        pytest.param("A * A * B", id="repeated"),
+        pytest.param("A", id="missing"),
+    ],
+)
+def test_a_space_names_each_parameter_once(combination: str) -> None:
+    from openjd.model._v1.job import StepParameterSpace, StepParameterSpaceIterator
+
+    param = {"type": "INT", "range": ["1", "2"]}
+    try:
+        space = StepParameterSpace(
+            taskParameterDefinitions={"A": param, "B": param}, combination=combination
+        )
+        StepParameterSpaceIterator(space=space)
+    except ValueError:
+        return
+    raise AssertionError(f"iterated the combination {combination!r}")
+
+
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,

@@ -90,3 +90,44 @@ def test_mismatched_association(
     # THEN
     with pytest.raises(ExpressionError, match=re.escape(expected_exception)):
         validate_step_parameter_space_dimensions(param_ranges, combination)
+
+
+@pytest.mark.parametrize(
+    "param_ranges, combination, expected_exception",
+    [
+        pytest.param(
+            {"B": 2},
+            "BB",
+            "Expression missing parameters: B; Expression references undefined parameters: BB",
+            id="adjacent copies of the one name",
+        ),
+        pytest.param(
+            {"A": 2, "B": 2},
+            "A * A * B",
+            "Expression can only reference each parameter once: A",
+            id="repeated",
+        ),
+        pytest.param(
+            {"A": 2, "B": 2},
+            "A",
+            "Expression missing parameters: B",
+            id="missing",
+        ),
+        pytest.param(
+            {"A": 5, "B": 10},
+            "(A, Z)",
+            "Expression missing parameters: B; Expression references undefined parameters: Z",
+            id="unknown name inside an association",
+        ),
+    ],
+)
+def test_parameter_names(
+    param_ranges: dict[str, int], combination: str, expected_exception: str
+) -> None:
+    # §3.4.3 constraint 4 is checked before the range lengths, so an unknown name
+    # is an ExpressionError rather than a KeyError from the length lookup.
+
+    # THEN
+    with pytest.raises(ExpressionError) as excinfo:
+        validate_step_parameter_space_dimensions(param_ranges, combination)
+    assert str(excinfo.value) == expected_exception

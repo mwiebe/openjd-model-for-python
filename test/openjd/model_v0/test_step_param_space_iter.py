@@ -3,6 +3,7 @@
 from typing import Callable, Union
 
 import pytest
+from pydantic import ValidationError
 
 from openjd.model import (
     IntRangeExpr,
@@ -666,3 +667,108 @@ class TestRangeListElementValues:
         for value in values:
             assert value in it
         assert {"Param1": ParameterValue(type=ParameterValueType.INT, value="13")} not in it
+
+
+class TestJobStepParameterSpaceCombinationNames:
+    """Template Schemas §3.4.3 constraint 4 on the job-side ``StepParameterSpace``:
+    a hand-built space must name each of its parameters exactly once, and nothing
+    else, or the iterator would yield tasks that repeat a parameter's values (8 tasks
+    for ``A * A * B`` over two 2-element ranges) or leave one out.
+    """
+
+    @staticmethod
+    def _defs(*names: str) -> dict[str, RangeTaskParameter]:
+        return {
+            name: RangeListTaskParameterDefinition_2023_09(
+                type=ParameterValueType.INT, range=["1", "2"]
+            )
+            for name in names
+        }
+
+    @pytest.mark.parametrize(
+        "names,combination,expected",
+        (
+            pytest.param(
+                ("A", "B"),
+                "A * A * B",
+                "Expression can only reference each parameter once: A",
+                id="repeated",
+            ),
+            pytest.param(
+                ("A", "B"),
+                "(A, A) * B",
+                "Expression can only reference each parameter once: A",
+                id="repeated inside an association",
+            ),
+            pytest.param(("A", "B"), "A", "Expression missing parameters: B", id="missing"),
+            pytest.param(
+                ("A",),
+                "Z",
+                "Expression missing parameters: A; Expression references undefined parameters: Z",
+                id="unknown",
+            ),
+            pytest.param(
+                ("B",),
+                "BB",
+                "Expression missing parameters: B; Expression references undefined parameters: BB",
+                id="adjacent copies of the one name",
+            ),
+            pytest.param(
+                ("A", "B", "C"),
+                "A * A * X",
+                "Expression missing parameters: B,C; "
+                "Expression references undefined parameters: X; "
+                "Expression can only reference each parameter once: A",
+                id="all three",
+            ),
+        ),
+    )
+    def test_rejected(self, names: tuple[str, ...], combination: str, expected: str) -> None:
+        # WHEN
+        with pytest.raises(ValidationError) as excinfo:
+            StepParameterSpace_2023_09(
+                taskParameterDefinitions=self._defs(*names), combination=combination
+            )
+
+        # THEN
+        errors = excinfo.value.errors()
+        assert [e["loc"] for e in errors] == [("combination",)]
+        assert [e["msg"] for e in errors] == [f"Value error, {expected}"]
+
+    def test_names_checked_before_range_lengths(self) -> None:
+        # An association of a defined name with an unknown one reports the name,
+        # and the range-length check doesn't look the unknown name up.
+        with pytest.raises(ValidationError) as excinfo:
+            StepParameterSpace_2023_09(
+                taskParameterDefinitions=self._defs("A", "B"), combination="(A, Z) * B"
+            )
+        assert [e["msg"] for e in excinfo.value.errors()] == [
+            "Value error, Expression references undefined parameters: Z"
+        ]
+
+    def test_invalid_definitions_report_their_own_error(self) -> None:
+        # When taskParameterDefinitions fails validation, the combination validator
+        # has nothing to check against and must not raise KeyError.
+        with pytest.raises(ValidationError) as excinfo:
+            StepParameterSpace_2023_09(
+                taskParameterDefinitions={"A": {"type": "NOPE", "range": ["1"]}},
+                combination="A",
+            )
+        assert {e["loc"][0] for e in excinfo.value.errors()} == {"taskParameterDefinitions"}
+
+    @pytest.mark.parametrize(
+        "combination,expected_len",
+        (
+            pytest.param("A * B", 4, id="product"),
+            pytest.param("(A, B)", 2, id="association"),
+            pytest.param("B * A", 4, id="reordered"),
+        ),
+    )
+    def test_each_parameter_once_iterates(self, combination: str, expected_len: int) -> None:
+        # Negative control.
+        space = StepParameterSpace_2023_09(
+            taskParameterDefinitions=self._defs("A", "B"), combination=combination
+        )
+        it = StepParameterSpaceIterator(space=space)
+        assert len(it) == expected_len
+        assert all(set(task) == {"A", "B"} for task in it)

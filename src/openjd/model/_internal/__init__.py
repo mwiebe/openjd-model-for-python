@@ -9,6 +9,7 @@ from ._combination_expr import Parser as CombinationExpressionParser
 from ._combination_expr import ProductNode as CombinationExpressionProductNode
 from ._create_job import instantiate_model
 from ._param_space_dim_validation import (
+    combination_identifier_errors,
     validate_step_parameter_space_chunk_constraint,
     validate_step_parameter_space_dimensions,
 )
@@ -20,6 +21,7 @@ from ._validator_functions import (
 )
 
 __all__ = (
+    "combination_identifier_errors",
     "instantiate_model",
     "prevalidate_model_template_variable_references",
     "validate_step_parameter_space_chunk_constraint",

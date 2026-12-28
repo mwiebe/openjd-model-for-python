@@ -284,7 +284,7 @@ divergence flagged in §8.
 | `EnvironmentTemplate` | top-level | `_v1.template.EnvironmentTemplate` | ✓ |
 | `Job` | top-level | `_v1.job.Job` | ✓ |
 | `Step` | top-level | `_v1.job.Step` | ✓ |
-| `StepParameterSpace` | top-level | `_v1.job.StepParameterSpace` | ✓ |
+| `StepParameterSpace` | top-level | `_v1.job.StepParameterSpace` | ✓; a hand-built space whose combination repeats or omits a parameter: v0 refuses it (§3.4.3 constraint 4), openjd-model 0.18.0's iterator iterates it (`test_known_gaps.py::test_a_space_names_each_parameter_once`) |
 | `StepParameterSpaceIterator` | top-level | `_v1.job.StepParameterSpaceIterator` | ✓ |
 | `StepDependencyGraph` | top-level | `_v1.job.StepDependencyGraph` | ✓; spec example mismatches reality (Rec #7) |
 | `StepDependencyGraphNode` | top-level | aliased on `_v1` to `_v1.job.StepDependencyNode` | ✓ |

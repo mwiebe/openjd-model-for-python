@@ -1223,3 +1223,172 @@ class TestCombinationExprCharacterClass:
             ("3", "low"),
             ("3", "high"),
         ]
+
+
+class TestCombinationParameterNames:
+    """Template Schemas §3.4.3 constraint 4: each ``<Identifier>`` in the combination
+    expression names a defined task parameter, and each task parameter occurs exactly
+    once. The check compares names, not counts: ``BB`` with only ``B`` defined has one
+    distinct name for one parameter, and must still be refused here rather than reach
+    ``create_job`` as a ``KeyError``.
+    """
+
+    @staticmethod
+    def _space(names: list[str], combination: str) -> dict[str, Any]:
+        return {
+            "taskParameterDefinitions": [
+                {"name": name, "type": "INT", "range": [1, 2]} for name in names
+            ],
+            "combination": combination,
+        }
+
+    @pytest.mark.parametrize(
+        "names,combination,expected",
+        (
+            pytest.param(
+                ["B"],
+                "BB",
+                [
+                    "Expression missing parameters: B",
+                    "Expression references undefined parameters: BB",
+                ],
+                id="adjacent copies of the one name",
+            ),
+            pytest.param(
+                ["B"],
+                "XY",
+                [
+                    "Expression missing parameters: B",
+                    "Expression references undefined parameters: XY",
+                ],
+                id="one undefined name for one parameter",
+            ),
+            pytest.param(
+                ["A", "B"],
+                "A * BB",
+                [
+                    "Expression missing parameters: B",
+                    "Expression references undefined parameters: BB",
+                ],
+                id="undefined name replaces a defined one",
+            ),
+            pytest.param(
+                ["A", "B"],
+                "(A, BB)",
+                [
+                    "Expression missing parameters: B",
+                    "Expression references undefined parameters: BB",
+                ],
+                id="undefined name in an association",
+            ),
+            pytest.param(
+                ["A", "B", "C"],
+                "C * B * A * Z * Y",
+                ["Expression references undefined parameters: Y,Z"],
+                id="undefined names listed sorted",
+            ),
+            pytest.param(
+                ["A", "B"],
+                "A * A * B",
+                ["Expression can only reference each parameter once: A"],
+                id="repeated name",
+            ),
+            pytest.param(
+                ["A", "B"],
+                "A * (A, B)",
+                ["Expression can only reference each parameter once: A"],
+                id="repeated name inside an association",
+            ),
+            pytest.param(
+                ["A", "B"],
+                "B * A * B * A * B",
+                ["Expression can only reference each parameter once: A,B"],
+                id="every name repeated, listed once each",
+            ),
+            pytest.param(
+                ["A", "B"],
+                "A * A",
+                [
+                    "Expression missing parameters: B",
+                    "Expression can only reference each parameter once: A",
+                ],
+                id="repeated and missing",
+            ),
+            pytest.param(
+                ["A", "B", "C"],
+                "A * A * X",
+                [
+                    "Expression missing parameters: B,C",
+                    "Expression references undefined parameters: X",
+                    "Expression can only reference each parameter once: A",
+                ],
+                id="missing, undefined and repeated",
+            ),
+        ),
+    )
+    def test_rejected_with_each_problem_named(
+        self, names: list[str], combination: str, expected: list[str]
+    ) -> None:
+        # WHEN
+        with pytest.raises(ValidationError) as excinfo:
+            _parse_model(model=StepParameterSpaceDefinition, obj=self._space(names, combination))
+
+        # THEN
+        errors = excinfo.value.errors()
+        assert [e["loc"] for e in errors] == [("combination",)] * len(expected)
+        assert [e["msg"] for e in errors] == [f"Value error, {m}" for m in expected]
+
+    @pytest.mark.parametrize(
+        "names,combination",
+        (
+            pytest.param(["B"], "BB", id="adjacent copies of the one name"),
+            pytest.param(["B"], "XY", id="one undefined name for one parameter"),
+            pytest.param(["A", "B"], "A * BB", id="undefined name replaces a defined one"),
+        ),
+    )
+    def test_decode_job_template_rejects_before_create_job(
+        self, names: list[str], combination: str
+    ) -> None:
+        # The template must fail to decode, so create_job never sees the name and
+        # never raises a bare KeyError for it.
+        template = {
+            "specificationVersion": "jobtemplate-2023-09",
+            "name": "T",
+            "steps": [
+                {
+                    "name": "S",
+                    "parameterSpace": self._space(names, combination),
+                    "script": {"actions": {"onRun": {"command": "echo"}}},
+                }
+            ],
+        }
+
+        # WHEN
+        with pytest.raises(DecodeValidationError) as excinfo:
+            decode_job_template(template=template)
+
+        # THEN
+        undefined = combination.replace("A * ", "")
+        missing = "B"
+        assert str(excinfo.value) == (
+            "2 validation errors for JobTemplate\n"
+            "steps[0] -> parameterSpace -> combination:\n"
+            f"\tExpression missing parameters: {missing}\n"
+            "steps[0] -> parameterSpace -> combination:\n"
+            f"\tExpression references undefined parameters: {undefined}"
+        )
+
+    @pytest.mark.parametrize(
+        "names,combination",
+        (
+            pytest.param(["A"], "A", id="identifier"),
+            pytest.param(["A", "B", "C"], "C * (A, B)", id="product and association"),
+            pytest.param(["AB", "A", "B"], "A * B * AB", id="a name that joins two others"),
+        ),
+    )
+    def test_each_parameter_once_accepted(self, names: list[str], combination: str) -> None:
+        # Negative control: names that each appear exactly once pass.
+        model = _parse_model(
+            model=StepParameterSpaceDefinition, obj=self._space(names, combination)
+        )
+        assert model.combination == combination
