@@ -212,7 +212,10 @@ def test_deep_expr_type_round_trips_through_pickle() -> None:
 # 10,000 times builds a table 10,000 levels deep. openjd-expr's
 # ``SymbolTable`` copies and drops itself recursively, one level per
 # name, and the process dies with SIGSEGV. A ``dict`` or a dotted key
-# that deep raises ``ValueError`` (``test_value_nesting.py``).
+# that deep raises ``ValueError`` (``test_value_nesting.py``). A table
+# built this way can also hold a path longer than 65 names, and then
+# ``pickle`` and ``copy.deepcopy`` raise that ``ValueError``, since both
+# rebuild the table from its dotted paths.
 #
 # Fix path: bound the depth in openjd-expr's ``SymbolTable::set_table``
 # and ``set``, or make its ``Clone`` and ``Drop`` iterative; the binding

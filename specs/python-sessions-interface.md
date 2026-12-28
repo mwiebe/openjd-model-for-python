@@ -365,6 +365,13 @@ value is ignored, so `" 7 "` is `7` and `" 1.50 "` is `1.50`
 directory that is still in use, for up to about 31 s, with the GIL
 released (openjd-rs#485).
 
+A job or task parameter value that is a `list` nests at most two deep: a
+deeper one, a list that contains itself included, raises
+`TypeError("Lists may be nested at most 2 levels deep")` (see "Nested lists"
+under `ExprValue` in `python-expr-interface.md`). A `resolved_symtab` from
+`SerializedSymbolTable.from_json_str` has no symbol with more than 65 names
+(see "Nesting" under `SymbolTable` there).
+
 ### SessionUser (stays in Python, passed to Rust)
 
 The `SessionUser` types involve OS-specific credential validation (sudo

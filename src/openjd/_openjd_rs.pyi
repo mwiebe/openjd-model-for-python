@@ -2651,10 +2651,11 @@ class SerializedSymbolTable:
         Prefer ``from_symtab`` when the source is an in-memory
         ``SymbolTable``.
 
-        Raises ``ValueError`` if the text is not valid JSON. Note that
-        the *contents* are validated lazily: a well-formed JSON
-        document whose entries are not valid symbol table entries is
-        accepted here and rejected by ``to_symtab``.
+        Raises ``ValueError`` if the text is not valid JSON, or if an
+        entry's ``name`` has more than 65 names, as ``SymbolTable``
+        refuses. The other contents are validated lazily: a
+        well-formed JSON document whose entries are not valid symbol
+        table entries is accepted here and rejected by ``to_symtab``.
         """
 
     def to_json_str(self) -> builtins.str:

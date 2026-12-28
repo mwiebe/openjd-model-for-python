@@ -43,6 +43,18 @@ fn symbol_names(names_above: usize, key: &str) -> PyResult<usize> {
     Ok(names)
 }
 
+/// Refuse a transport table with an entry whose `name` has more than
+/// `MAX_SYMBOL_NAMES` names, as the `dict` conversion refuses one: its
+/// `to_symtab`, and a `Session` given it, would nest one table per name.
+fn check_serialized_symbol_names(table: &openjd_expr::SerializedSymbolTable) -> PyResult<()> {
+    for entry in table.as_value().as_array().into_iter().flatten() {
+        if let Some(name) = entry.get("name").and_then(|n| n.as_str()) {
+            symbol_names(0, name)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn dict_to_symtab(dict: &Bound<'_, PyDict>) -> PyResult<SymbolTable> {
     dict_to_symtab_at(dict, 0)
 }
@@ -312,10 +324,11 @@ impl PySerializedSymbolTable {
     /// Prefer ``from_symtab`` when the source is an in-memory
     /// ``SymbolTable``.
     ///
-    /// Raises ``ValueError`` if the text is not valid JSON. Note that
-    /// the *contents* are validated lazily: a well-formed JSON
-    /// document whose entries are not valid symbol table entries is
-    /// accepted here and rejected by ``to_symtab``.
+    /// Raises ``ValueError`` if the text is not valid JSON, or if an
+    /// entry's ``name`` has more than 65 names, as ``SymbolTable``
+    /// refuses. The other contents are validated lazily: a
+    /// well-formed JSON document whose entries are not valid symbol
+    /// table entries is accepted here and rejected by ``to_symtab``.
     #[classmethod]
     fn from_json_str(_cls: &Bound<'_, pyo3::types::PyType>, json: &str) -> PyResult<Self> {
         let inner = openjd_expr::SerializedSymbolTable::from_json_str(json).map_err(|e| {
@@ -323,6 +336,7 @@ impl PySerializedSymbolTable {
                 "Failed to parse SerializedSymbolTable JSON: {e}"
             ))
         })?;
+        check_serialized_symbol_names(&inner)?;
         Ok(Self { inner })
     }
 
@@ -398,6 +412,7 @@ pub(crate) fn _reconstruct_serialized_symtab(json: &str) -> PyResult<PySerialize
             "Failed to unpickle SerializedSymbolTable: {e}"
         ))
     })?;
+    check_serialized_symbol_names(&inner)?;
     Ok(PySerializedSymbolTable { inner })
 }
 

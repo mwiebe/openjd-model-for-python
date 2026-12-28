@@ -23,6 +23,7 @@ with the subprocess's exit status instead of killing the test run.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from typing import Any, Callable
@@ -31,7 +32,9 @@ import pytest
 
 from openjd.expr import ExpressionError
 from openjd._openjd_rs import (
+    ExprValue,
     FormatString,
+    SerializedSymbolTable,
     SymbolTable,
     build_symbol_table,
     evaluate_expression,
@@ -41,7 +44,7 @@ from openjd._openjd_rs import (
 # Builds the hostile values. `v` is the value under test and `d` a dict of
 # symbols holding it.
 _PRELUDE = """
-import sys, tempfile
+import json, sys, tempfile
 from openjd import _openjd_rs as rs
 
 def cyclic_list():
@@ -108,6 +111,9 @@ class ParameterValue:
     def __init__(self, value):
         self.type = "STRING"
         self.value = value
+
+def serialized(name):
+    return json.dumps([{"name": name, "type": "int", "value": "1"}])
 
 def session():
     return rs.Session(
@@ -262,6 +268,19 @@ def test_a_symbol_table_nested_without_end_raises(code: str, make_value: str) ->
         pytest.param("rs.build_symbol_table({v: 1})", id="build_symbol_table"),
         pytest.param("rs.evaluate_expression('1', values={v: 1})", id="evaluate_expression"),
         pytest.param("rs.FormatString('a').resolve({v: 1})", id="FormatString.resolve"),
+        pytest.param(
+            "rs.SerializedSymbolTable.from_json_str(serialized(v)).to_symtab()",
+            id="SerializedSymbolTable.from_json_str",
+        ),
+        pytest.param(
+            "rs._reconstruct_serialized_symtab(serialized(v)).to_symtab()",
+            id="SerializedSymbolTable-unpickle",
+        ),
+        pytest.param(
+            "session().run_task(step_script=step().script,"
+            " resolved_symtab=rs.SerializedSymbolTable.from_json_str(serialized(v)))",
+            id="Session.run_task-resolved_symtab",
+        ),
     ],
 )
 def test_a_dotted_name_without_end_raises(code: str) -> None:
@@ -290,6 +309,8 @@ def _nested(depth: int, leaf: Any) -> Any:
 )
 def test_a_list_two_deep_converts(value: list) -> None:
     assert SymbolTable({"X": value})["X"].item() == value
+    assert ExprValue(value).item() == value
+    assert ExprValue(value, "list[list[int]]").item() == value
 
 
 @pytest.mark.parametrize(
@@ -338,7 +359,9 @@ def test_a_name_one_longer_is_not_an_expression() -> None:
     # Why 65 is the limit: an expression cannot name a symbol 66 dicts deep.
     with pytest.raises(ExpressionError) as excinfo:
         parse_expression(".".join(["X"] * 66))
-    assert str(excinfo.value).splitlines()[0] == "Expression nesting depth (65) exceeded limit (64)"
+    assert str(excinfo.value) == (
+        "Expression nesting depth (65) exceeded limit (64)\n  " + ".".join(["X"] * 66) + "\n  ^"
+    )
 
 
 @pytest.mark.parametrize("depth", [66, 1_000])
@@ -391,4 +414,17 @@ def test_the_longest_dotted_name_an_expression_can_name_converts() -> None:
 def test_a_dotted_name_longer_raises(call: Callable[[], Any]) -> None:
     with pytest.raises(ValueError) as excinfo:
         call()
+    assert str(excinfo.value) == "Symbol tables may be nested at most 65 levels deep"
+
+
+def test_the_longest_name_in_a_serialized_symbol_table_converts() -> None:
+    text = json.dumps([{"name": _name(65), "type": "int", "value": "1"}])
+    symbols = SerializedSymbolTable.from_json_str(text).to_symtab()
+    assert evaluate_expression(_name(65), values=symbols).item() == 1
+
+
+def test_a_longer_name_in_a_serialized_symbol_table_raises() -> None:
+    text = json.dumps([{"name": _name(66), "type": "int", "value": "1"}])
+    with pytest.raises(ValueError) as excinfo:
+        SerializedSymbolTable.from_json_str(text)
     assert str(excinfo.value) == "Symbol tables may be nested at most 65 levels deep"

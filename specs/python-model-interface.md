@@ -377,6 +377,13 @@ starting with the document's name. v0's `create_job` reads the
 Environment Templates only for their Job Parameter definitions, and has no
 labels.
 
+A parameter value that is a `list` nests at most two deep, here and in every
+other binding that takes a value (`preprocess_job_parameters`,
+`create_environment`, `JobParameterValue`, `TaskParameterValue`,
+`StepParameterSpaceIterator`): a deeper one, a list that contains itself
+included, raises `TypeError("Lists may be nested at most 2 levels deep")`. See
+"Nested lists" under `ExprValue` in `python-expr-interface.md`.
+
 #### `preprocess_job_parameters`
 
 Validate and coerce job parameter values. Accepts `str` or `pathlib.Path`
