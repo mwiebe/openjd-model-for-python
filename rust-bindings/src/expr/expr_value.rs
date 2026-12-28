@@ -60,7 +60,39 @@ fn make_list_err_to_py(e: openjd_expr::error::ExpressionError) -> PyErr {
     pyo3::exceptions::PyTypeError::new_err(rewritten)
 }
 
+/// How many Python lists a value may nest: a list of lists of scalars.
+/// `ExprValue::make_list` refuses a third level, but only once that level's
+/// items are converted, so the conversion checks the depth first: a list
+/// that contains itself, or one nested many thousands deep, would otherwise
+/// recurse until the stack overflows and the process dies.
+const MAX_LIST_NESTING: usize = 2;
+
+/// Convert a Python value to an `ExprValue`.
 pub(crate) fn py_to_expr_value(obj: &Bound<'_, pyo3::PyAny>) -> PyResult<ExprValue> {
+    py_to_expr_value_in_lists(obj, 0)
+}
+
+/// Convert the items of `list`, a Python list inside `enclosing_lists`
+/// others. A list at a depth no value can have raises the `TypeError` that
+/// `make_list` raises for it, before any item is read.
+fn py_list_items_to_expr_values(
+    list: &Bound<'_, PyList>,
+    enclosing_lists: usize,
+) -> PyResult<Vec<ExprValue>> {
+    if enclosing_lists >= MAX_LIST_NESTING {
+        return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+            "Lists may be nested at most {MAX_LIST_NESTING} levels deep"
+        )));
+    }
+    list.iter()
+        .map(|item| py_to_expr_value_in_lists(&item, enclosing_lists + 1))
+        .collect()
+}
+
+fn py_to_expr_value_in_lists(
+    obj: &Bound<'_, pyo3::PyAny>,
+    enclosing_lists: usize,
+) -> PyResult<ExprValue> {
     if obj.is_none() {
         return Ok(ExprValue::Null);
     }
@@ -125,9 +157,7 @@ pub(crate) fn py_to_expr_value(obj: &Bound<'_, pyo3::PyAny>) -> PyResult<ExprVal
         return Ok(ExprValue::Unresolved(t.inner));
     }
     if let Ok(list) = obj.cast::<PyList>() {
-        let elements: PyResult<Vec<ExprValue>> =
-            list.iter().map(|item| py_to_expr_value(&item)).collect();
-        let elements = elements?;
+        let elements = py_list_items_to_expr_values(list, enclosing_lists)?;
         let hint = elements
             .first()
             .map(|e| e.expr_type())
@@ -210,9 +240,7 @@ impl PyExprValue {
 
         // Build the inner value, using target type as hint for list construction
         let inner = if let Ok(list) = value.cast::<PyList>() {
-            let elements: PyResult<Vec<ExprValue>> =
-                list.iter().map(|item| py_to_expr_value(&item)).collect();
-            let elements = elements?;
+            let elements = py_list_items_to_expr_values(list, 0)?;
             let hint = if let Some(ref t) = target {
                 t.params().first().cloned().unwrap_or(ExprType::STRING)
             } else {

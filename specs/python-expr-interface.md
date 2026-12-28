@@ -227,6 +227,15 @@ v[-1].item()                              # 30
 [e.item() for e in v]                     # [10, 20, 30]
 ```
 
+**Nested lists.** A `list` nests at most two deep: a list of lists of
+scalars. A third level raises `TypeError("Lists may be nested at most 2 levels
+deep")` before its items are read, so a list that contains itself, or one
+nested 100,000 deep, raises rather than overflowing the stack. Every binding
+that converts a Python value (`ExprValue`, `SymbolTable`, `TaskParameterValue`,
+`JobParameterValue`, `create_job`, `Session`, and the rest) applies the same
+rule. Items are converted in order, so an error in an earlier item still wins
+over a later item that is too deep.
+
 **Null values.** `ExprValue(None)` is the canonical way to construct
 a null-typed value. The binding does **not** expose a separate
 `ExprValue.null()` classmethod — the v0 reference's `.null()`
@@ -322,6 +331,17 @@ combined = st.union(other_symtab, {"Extra": 1})
 
 Auto-converts Python values: `int`, `float`, `str`, `bool`, `None`, `list`,
 `Decimal`, `ExprValue`, `ExprType` (→ unresolved), `RangeExpr`.
+
+**Nesting.** A symbol's path, counting each `dict` level and each name of a
+dotted key, has at most 65 names, the most an expression can name: `a.b.c` is
+three names and two property accesses, and an expression has at most
+openjd-expr's `MAX_EXPRESSION_DEPTH` (64). A longer path raises
+`ValueError("Symbol tables may be nested at most 65 levels deep")` before a
+deeper `dict` is read. This bounds a `dict` that contains itself, and a dotted
+key thousands of names long, both of which overflowed the stack. It applies to
+`SymbolTable(...)`, `SymbolTable.__setitem__`, `union`, `build_symbol_table`,
+and every `values=` or `symtab=` argument that takes a `dict`. A `SymbolTable`
+given as a value inside the `dict` is not measured.
 
 `keys` returns the top-level namespaces; `symbols` returns every
 fully-qualified dotted leaf path. Both are sets and are documented

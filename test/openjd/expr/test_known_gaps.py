@@ -203,3 +203,44 @@ def test_deep_expr_type_round_trips_through_pickle() -> None:
         t = ExprType.list(t)
     # 11 lists around int is 12 levels, well inside MAX_TYPE_DEPTH.
     assert pickle.loads(pickle.dumps(t)) == t
+
+
+# ── A SymbolTable nested in a SymbolTable is not measured ──
+#
+# ``SymbolTable({"X": inner})`` stores ``inner`` as a subtable without
+# reading how deep it is, so a loop that nests a table in a new one
+# 10,000 times builds a table 10,000 levels deep. openjd-expr's
+# ``SymbolTable`` copies and drops itself recursively, one level per
+# name, and the process dies with SIGSEGV. A ``dict`` or a dotted key
+# that deep raises ``ValueError`` (``test_value_nesting.py``).
+#
+# Fix path: bound the depth in openjd-expr's ``SymbolTable::set_table``
+# and ``set``, or make its ``Clone`` and ``Drop`` iterative; the binding
+# can't measure a table that holds a key with a ``.`` in it.
+
+
+@pytest.mark.xfail(
+    reason=(
+        "a SymbolTable nested in a SymbolTable 10,000 times overflows the stack "
+        "when openjd-expr copies or drops it"
+    ),
+    raises=AssertionError,
+    strict=True,
+)
+def test_a_symbol_table_nested_without_end_in_symbol_tables_raises() -> None:
+    import subprocess
+    import sys
+
+    code = (
+        "from openjd.expr import SymbolTable\n"
+        "st = SymbolTable()\n"
+        "try:\n"
+        "    for _ in range(10_000):\n"
+        "        st = SymbolTable({'X': st})\n"
+        "    del st\n"
+        "except ValueError as e:\n"
+        "    print(e)\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, f"exit status {done.returncode}"
+    assert done.stdout.strip() == "Symbol tables may be nested at most 65 levels deep"

@@ -21,15 +21,44 @@ pub(crate) struct PySymbolTable {
     pub(crate) inner: SymbolTable,
 }
 
+/// The most names a symbol's dotted path may have. An expression names a
+/// symbol with at most `MAX_EXPRESSION_DEPTH` property accesses after its
+/// first name (`a.b.c` is three names, two accesses), so no expression can
+/// name a symbol nested deeper. The dict conversion recurses once per dict,
+/// and openjd-expr's `SymbolTable` once per name when it is copied or
+/// dropped, so without a limit a dict that contains itself, or a symbol
+/// nested thousands of names deep, overflows the stack and kills the process.
+const MAX_SYMBOL_NAMES: usize = openjd_expr::MAX_EXPRESSION_DEPTH + 1;
+
+/// The number of names in the dotted path of `key` in a symbol table
+/// `names_above` names below the outermost one, or a `ValueError` when that
+/// is more than `MAX_SYMBOL_NAMES`.
+fn symbol_names(names_above: usize, key: &str) -> PyResult<usize> {
+    let names = names_above + key.matches('.').count() + 1;
+    if names > MAX_SYMBOL_NAMES {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "Symbol tables may be nested at most {MAX_SYMBOL_NAMES} levels deep"
+        )));
+    }
+    Ok(names)
+}
+
 pub(crate) fn dict_to_symtab(dict: &Bound<'_, PyDict>) -> PyResult<SymbolTable> {
+    dict_to_symtab_at(dict, 0)
+}
+
+/// Convert `dict`, the symbol table whose keys are `names_above` names
+/// below the outermost one (which is 0).
+fn dict_to_symtab_at(dict: &Bound<'_, PyDict>, names_above: usize) -> PyResult<SymbolTable> {
     let mut st = SymbolTable::new();
     // A snapshot: converting a value can run user code that changes the dict,
     // and PyO3's live dict iterator panics on a size change.
     for item in dict.items().iter() {
         let (key, value): (Bound<'_, PyAny>, Bound<'_, PyAny>) = item.extract()?;
         let k: String = key.extract()?;
+        let names = symbol_names(names_above, &k)?;
         if let Ok(sub_dict) = value.cast::<PyDict>() {
-            let sub = dict_to_symtab(sub_dict)?;
+            let sub = dict_to_symtab_at(sub_dict, names)?;
             st.set_table(&k, sub);
         } else if let Ok(sub_st) = value.extract::<PySymbolTable>() {
             st.set_table(&k, sub_st.inner);
@@ -103,6 +132,7 @@ impl PySymbolTable {
     }
 
     fn __setitem__(&mut self, key: &str, value: &Bound<'_, pyo3::PyAny>) -> PyResult<()> {
+        symbol_names(0, key)?;
         let v = if let Ok(ev) = value.extract::<PyExprValue>() {
             ev.inner
         } else {
@@ -432,6 +462,7 @@ pub(crate) fn build_symbol_table(
     for item in values.items().iter() {
         let (key, value): (Bound<'_, PyAny>, Bound<'_, PyAny>) = item.extract()?;
         let dotted: String = key.extract()?;
+        symbol_names(0, &dotted)?;
         let target: Option<ExprType> = match types {
             Some(t) => match t.get_item(dotted.as_str())? {
                 Some(spec_obj) => {
