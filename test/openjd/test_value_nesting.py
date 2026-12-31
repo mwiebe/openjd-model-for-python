@@ -220,12 +220,13 @@ _VALUE_ENTRY_POINTS = [
         id="Session",
     ),
     pytest.param(
-        "session().run_task(step_script=step().script,"
+        "session().run_task(step_script=step().script, resolved_symtab=step().resolved_symtab,"
         " task_parameter_values={'F': {'type': 'STRING', 'value': v}})",
         id="Session.run_task",
     ),
     pytest.param(
-        "session().run_task(step_script=step().script, task_parameter_values={'F': v})",
+        "session().run_task(step_script=step().script, resolved_symtab=step().resolved_symtab,"
+        " task_parameter_values={'F': v})",
         id="Session.run_task-raw-value",
     ),
 ]
